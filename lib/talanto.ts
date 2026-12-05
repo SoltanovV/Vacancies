@@ -1,0 +1,90 @@
+import { emailPattern, hash, plain, tags, type Job } from "./jobs";
+
+export const talantoUrl = "https://talanto.work/";
+type Listing = {
+  id: string; title: string; company?: string; location?: string; skills?: string[];
+  published_at?: string; is_locked?: boolean; freshness_status?: string;
+};
+type Detail = Listing & {
+  description?: string; url?: string; is_active?: boolean; lifecycle_state?: string;
+  closed_at?: string; moved_to_id?: string; valid_through?: string; expires_at?: string;
+  job_locations?: {country_code?: string}[]; work_eligibility?: {countries?: string[]};
+  salary_min?: number; salary_max?: number; salary_currency?: string; salary_unit?: string;
+  salary_is_from_source?: boolean; remote_type?: string; contacts?: unknown;
+};
+const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
+const stack = /[cс]\s*#|c[- ]?sharp|\.\s*net\b|\bdotnet\b|\bblazor\b|\bwpf\b/i;
+const developer = /разработчик|программист|developer|software engineer|backend engineer|full.?stack engineer|team.?lead|техлид|тимлид/i;
+function candidate(item: Listing) {
+  const date = Date.parse(item.published_at || "");
+  const title = item.title || "";
+  const skills = (item.skills || []).join(" ");
+  return uuid.test(item.id) && !item.is_locked && !!item.company?.trim() && !/[•]{2,}/.test(item.company)
+    && date >= Date.now() - 45 * 86400000 && developer.test(title) && stack.test(title + " " + skills)
+    && !/\bQA\b|SDET|тестиров|преподавател|рекрутер/i.test(title);
+}
+async function api<T>(url: URL): Promise<T> {
+  const response = await fetch(url, {redirect:"manual", signal:AbortSignal.timeout(11000)});
+  if (!response.ok) throw Error("HTTP " + response.status);
+  return response.json() as Promise<T>;
+}
+export async function talantoJob(item: Detail): Promise<Job | null> {
+  if (!candidate(item) || !item.is_active || item.closed_at || item.moved_to_id ||
+      /closed|archiv|expir|removed/i.test([item.lifecycle_state, item.freshness_status].join(" ")) ||
+      [item.valid_through,item.expires_at].some(s => s && Date.parse(s) <= Date.now())) return null;
+  const codes = (item.job_locations || []).map(loc => loc.country_code);
+  const countries = item.work_eligibility?.countries || [];
+  if (!codes.includes("RU") && !countries.some(c => /^(?:RU|Russia|Россия)$/i.test(c)) &&
+      !/(?:россия|москва|санкт-петербург|\bRussia\b|(?:^|\s)РФ(?:\s|$))/i.test(item.location || "")) return null;
+  const detailUrl = new URL("/jobs/" + item.id, talantoUrl).href;
+  let url = detailUrl, identity = detailUrl;
+  if (item.url) {
+    try {
+      const source = new URL(item.url);
+      if (source.protocol === "https:" && /^(?:[\w-]+\.)?hh\.ru$/.test(source.hostname) && /^\/vacancy\/\d+\/?$/.test(source.pathname)) {
+        url = identity = "https://hh.ru" + source.pathname.replace(/\/$/, "");
+      } else if (source.origin === "https://career.habr.com" && /^\/vacancies\/\d+$/.test(source.pathname)) {
+        url = identity = source.origin + source.pathname;
+      } else if (["t.me","telegram.me"].includes(source.hostname) && /^\/[\w]+\/\d+$/.test(source.pathname)) {
+        identity = "https://t.me" + source.pathname;
+      }
+    } catch { /* The public listing remains the canonical fallback. */ }
+  }
+  const emails = typeof item.contacts === "string" ? [...new Set((item.contacts.match(emailPattern) || []).map(e => e.toLowerCase()))] : [];
+  const salary = item.salary_is_from_source && [item.salary_min,item.salary_max].some(n => n && n > 0)
+    ? [item.salary_min && "от " + item.salary_min, item.salary_max && "до " + item.salary_max, item.salary_currency, item.salary_unit].filter(Boolean).join(" ")
+    : "Зарплата не указана";
+  return {id:await hash(identity), url, title:item.title, company:item.company!.trim(), source:"Talanto",
+    location:item.location || "Россия", description:plain(item.description || item.title).slice(0,14000),
+    tags:tags([item.title,...item.skills || []].join(" ")), email:emails.length === 1 ? emails[0] : "", emailCandidates:emails,
+    salary, status:"new", remote:item.remote_type === "remote", foundAt:new Date().toISOString()};
+}
+export async function searchTalanto() {
+  const candidates = new Set<string>();
+  const errors: string[] = [];
+  for (const skill of [".NET","C#","ASP.NET"]) {
+    try {
+      for (let offset=0; ; offset+=100) {
+        const url = new URL("/api/jobs/", talantoUrl);
+        url.search = new URLSearchParams({regions:"Russia",skill,limit:"100",offset:String(offset)}).toString();
+        const page = await api<{items:Listing[];total:number}>(url);
+        if (!Array.isArray(page.items) || !Number.isFinite(page.total)) throw Error("Неизвестный ответ API");
+        for (const item of page.items) if (candidate(item)) candidates.add(item.id);
+        if (!page.items.length || offset + page.items.length >= page.total || page.items.every(item => Date.parse(item.published_at || "") < Date.now() - 45 * 86400000)) break;
+        if (offset >= 400) { errors.push(skill + " — проверены первые 500 результатов"); break; }
+      }
+    } catch (e) { errors.push(skill + " — " + (e as Error).message); }
+  }
+  const ids = [...candidates];
+  const jobs: Job[] = [];
+  let failures = 0;
+  for (let i=0;i<ids.length;i+=4) {
+    const batch = await Promise.allSettled(ids.slice(i,i+4).map(async id => talantoJob(await api<Detail>(new URL("/api/jobs/"+id,talantoUrl)))));
+    for (const result of batch) {
+      if (result.status === "rejected") failures++;
+      else if (result.value) jobs.push(result.value);
+    }
+  }
+  if (failures) errors.push(`Недоступно карточек: ${failures}`);
+  return {jobs,warning:errors.join(". ")};
+}

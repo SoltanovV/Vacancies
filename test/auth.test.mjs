@@ -1,0 +1,24 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {mkdtempSync} from "node:fs";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
+process.env.DATA_DIR=mkdtempSync(join(tmpdir(),"otklik-auth-"));
+const auth=await import("../server/auth.mjs");
+const {db}=await import("../server/storage.mjs");
+test("Separate accounts, secure cookies and password rotation",async()=>{
+  const first=auth.createAccount("first","first-example-pass");
+  const second=auth.createAccount("second","second-example-pass");
+  assert.notEqual(first,second);
+  assert.equal((await auth.verify("first","first-example-pass","test")).id,first);
+  assert.equal(await auth.verify("second","first-example-pass","test"),null);
+  const cookie=auth.sessionCookie(first,true);
+  assert.match(cookie,/HttpOnly/);assert.match(cookie,/Secure/);
+  const pair=cookie.split(";")[0];
+  assert.equal(auth.sessionFor(pair).id,first);
+  assert.equal(auth.sessionFor("otklik_session="+second),null);
+  const session=db.prepare("SELECT digest FROM sessions WHERE owner=?").get(first);
+  assert.notEqual(session.digest,pair.split("=")[1]);
+  auth.setPassword(first,"changed-example-pass");
+  assert.equal(auth.sessionFor(pair),null);
+});

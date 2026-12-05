@@ -1,0 +1,13 @@
+*
+!package*.json
+!build.mjs
+!app/
+!app/**
+!lib/
+!lib/**
+!server/
+!server/**
+!test/
+!test/**
+!public/
+!public/favicon.svg

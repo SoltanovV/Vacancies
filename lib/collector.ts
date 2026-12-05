@@ -1,0 +1,108 @@
+import { hash, Job, parseJob, plain, publicHtml, safeUrl, tags, vacancyLinks, dotnet, emailPattern } from "./jobs";
+import { isDeveloper, inlineJobs } from "./source-parsers";
+import { russianJobsUrl, russianSkillsUrl, searchHabr, searchRussianJobs, searchRussianSkills } from "./market-search";
+import { talantoUrl, searchTalanto } from "./talanto";
+import { get, put, rows, runtime } from "./store";
+export const baseSources=[
+ {name:"Хабр Карьера · .NET",url:"https://career.habr.com/vacancies/skills/net",kind:"board"},
+ {name:"Хабр Карьера · C#",url:"https://career.habr.com/vacancies/programmist_c_sharp",kind:"board"},
+ {name:"IBS",url:"https://ibs.ru/career/jobs/",kind:"company"},
+ {name:"ЭОС",url:"https://eos.ru/vakansii/",kind:"inline"},
+ {name:"MalahitSoft",url:"https://www.malahitsoft.ru/karera-u-nas/",kind:"inline"},
+ {name:"CTI Soft",url:"https://www.ctisoft.ru/vacancy",kind:"inline"},
+ {name:"Лаборатория Касперского",url:"https://careers.kaspersky.ru/vacancies?category=32645",kind:"company"},
+ {name:"Directum",url:"https://career.directum.ru/vacancy",kind:"company"},
+ {name:"Контур",url:"https://kontur.ru/career/vacancies",kind:"company"},
+];
+const additionalSources = [
+ {name:"Работа России · C# и .NET по всей РФ",url:russianJobsUrl,kind:"board"},
+ {name:"Хабр Карьера · поиск .NET",url:"https://career.habr.com/vacancies?q=.NET",kind:"board"},
+ {name:"Хабр Карьера · поиск C#",url:"https://career.habr.com/vacancies?q=C%23",kind:"board"},
+ {name:"Chibbis",url:"https://job.chibbis.ru/dir",kind:"inline"},
+ {name:"КриптоПро",url:"https://cryptopro.ru/job",kind:"inline"},
+ {name:"Элисофт",url:"https://elisoft.spb.ru/Jobs/DeveloperNetFullStack",kind:"detail"},
+ {name:"Pyrus",url:"https://pyrus.com/ru/jobs/backend-developer-integrations",kind:"detail"},
+ {name:"АВ Софт",url:"https://avsw.ru/about/vacancies/developers/web-backend-razrabotchik",kind:"detail"},
+ {name:"Ozon Tech",url:"https://ozon.tech/vacancies/139297446/",kind:"detail"},
+ {name:"Т-Банк",url:"https://www.tbank.ru/career/it/vacancy/achinsk/net-developer/1dbc9d58-d24c-434c-9d67-547d6b85c322/",kind:"detail"}
+];
+async function ensureOriginalSources(owner:string){
+ if(await get(owner,"source-ids-v4"))return;
+ for(const [marker,sources] of [["sources-v2",baseSources],["sources-v3",additionalSources]] as const){
+  if(await get(owner,marker))continue;
+  for(const s of sources){
+   const id=await hash(s.url);
+   if(!await get(owner,id))await put(owner,"source",id,{...s,id,lastScan:null,enabled:true});
+  }
+  await put(owner,"system",marker,{initialized:true});
+ }
+ // Source and vacancy URLs can coincide for a single-role career page.
+ await runtime.DB.prepare("UPDATE records SET id=? || ':source-' || json_extract(data,'$.id'), data=json_set(data,'$.id','source-' || json_extract(data,'$.id')) WHERE owner=? AND kind='source' AND json_extract(data,'$.id') NOT LIKE 'source-%'").bind(owner,owner).run();
+ await put(owner,"system","source-ids-v4",{initialized:true});
+}
+export async function ensureSources(owner: string) {
+ if (await get(owner,"sources-v5")) return;
+ await ensureOriginalSources(owner);
+ for (const [name,url] of [["Работа России · C# в описаниях и навыках",russianSkillsUrl],["Talanto · вакансии разработчиков по России",talantoUrl]]) {
+  const id="source-"+await hash(url);
+  if (!await get(owner,id)) await put(owner,"source",id,{id,name,url,kind:"board",enabled:true,lastScan:null});
+ }
+ await put(owner,"system","sources-v5",{initialized:true});
+}
+async function saveJobs(owner:string,jobs:Job[]){
+ const now=new Date().toISOString();
+ const unique=[...new Map(jobs.map(j=>[j.id,j])).values()];
+ let added=0;
+ const insert=runtime.DB.prepare("INSERT INTO records (id,owner,kind,data) VALUES (?,?,'job',?) ON CONFLICT(id) DO NOTHING");
+ const refresh=runtime.DB.prepare("UPDATE records SET data=json_set(data,'$.description',?,'$.source',?,'$.lastSeenAt',?,'$.tags',json(?)) WHERE id=? AND owner=? AND kind='job'");
+ for(let i=0;i<unique.length;i+=20){
+  const statements=[];
+  for(const j of unique.slice(i,i+20)){
+   const id=owner+":"+j.id;
+   statements.push(insert.bind(id,owner,JSON.stringify({...j,lastSeenAt:now})),refresh.bind(j.description,j.source,now,JSON.stringify(j.tags),id,owner));
+  }
+  const updates=await runtime.DB.batch(statements);
+  for(let n=0;n<updates.length;n+=2)added+=updates[n].meta.changes;
+ }
+ return added;
+}
+export async function scanSource(owner:string,source:any){
+ const started=Date.now();let count=0;let added=0;let detailsFailed=0;
+ try{
+  let jobs:Job[]=[],warning="",nextPage=source.nextPage;
+  if(source.url===russianJobsUrl)({jobs,warning}=await searchRussianJobs());
+  else if(source.url===russianSkillsUrl)({jobs,warning,nextPage}=await searchRussianSkills(Number(source.nextPage)||1));
+  else if(source.url===talantoUrl)({jobs,warning}=await searchTalanto());
+  else if(source.kind==="detail"){
+   const job=await parseJob(source.url,source.name);
+   if(isDeveloper(job.title,job.description)&&!/вакансия (?:закрыта|в архиве)|приём откликов завершён/i.test(job.description))jobs=[job];
+  }else{
+  const {html,url}=await publicHtml(source.url);
+  if(new URL(url).hostname==="career.habr.com")({jobs,warning}=await searchHabr(html,url));
+  else if(source.kind==="inline")jobs=await inlineJobs(html,url,source.name);
+  else {
+   const links=vacancyLinks(html,url).slice(0,40);
+   for(let i=0;i<links.length;i+=3){const batch=await Promise.allSettled(links.slice(i,i+3).map(link=>parseJob(link,source.name)));for(const r of batch)if(r.status==="fulfilled"&&isDeveloper(r.value.title,r.value.description))jobs.push(r.value);else detailsFailed++;}
+   if(!jobs.length)jobs=await inlineJobs(html,url,source.name);
+  }
+  }
+  count=new Set(jobs.map(j=>j.id)).size;added=await saveJobs(owner,jobs);
+  const error=warning||(detailsFailed?`Не удалось разобрать страниц: ${detailsFailed}`:"");
+  const status=error?(count?"partial":"error"):count?"ok":"empty";
+  await put(owner,"source",source.id,{...source,nextPage,lastScan:new Date().toISOString(),lastCount:count,lastAdded:added,status,error,durationMs:Date.now()-started});return {name:source.name,status,count,added,error};
+ }catch(e){const error=(e as Error).message;await put(owner,"source",source.id,{...source,lastScan:new Date().toISOString(),status:"error",error,durationMs:Date.now()-started});return {name:source.name,status:"error",count:0,added:0,error};}
+}
+export async function runCollection(owner:string,trigger="manual"){
+ await ensureSources(owner);
+ const runId=crypto.randomUUID(),now=new Date().toISOString();const lock=await runtime.DB.prepare("INSERT INTO records (id,owner,kind,data) VALUES (?,?,?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data WHERE json_extract(records.data,'$.expires') < ?").bind(owner+":collector-lock",owner,"lock",JSON.stringify({runId,expires:Date.now()+600000}),Date.now()).run();
+ if(!lock.meta.changes)return {ok:false,running:true,message:"Поиск уже выполняется. Дождитесь завершения."};
+ const results:any[]=[];const run:any={id:runId,trigger,startedAt:now,status:"running",sources:0,added:0,companies:0,results:[]};await put(owner,"search-run","search-run",run);
+ try{
+  const sources=(await rows(owner,"source")).filter((s:any)=>s.enabled!==false);
+  for(let i=0;i<sources.length;i+=2){results.push(...await Promise.all(sources.slice(i,i+2).map((s:any)=>scanSource(owner,s))));run.results=results;run.sources=results.length;run.added=results.reduce((n,r)=>n+r.added,0);await put(owner,"search-run","search-run",run);}
+  const all=(await runtime.DB.prepare("SELECT json_extract(data,'$.company') AS company, json_extract(data,'$.email') AS email FROM records WHERE owner=? AND kind='job'").bind(owner).all()).results;
+  const key=(j:any)=>String(j.company).trim().toLowerCase();
+  run.companies=new Set(all.map(key)).size;run.totalJobs=all.length;run.companiesWithEmail=new Set(all.filter((j:any)=>j.email).map(key)).size;run.finishedAt=new Date().toISOString();run.status=results.some(r=>r.status==="error"||r.status==="partial")?"partial":"completed";await put(owner,"search-run","search-run",run);
+  return {ok:true,run,message:`Проверено источников: ${results.length}. Новых вакансий: ${run.added}. Компаний в списке: ${run.companies}.`+(run.status==="partial"?" Есть недоступные страницы — подробности в разделе «Сайты компаний».":"")};
+ }catch(e){run.status="error";run.error=(e as Error).message;run.finishedAt=new Date().toISOString();await put(owner,"search-run","search-run",run);throw e;}finally{await runtime.DB.prepare("DELETE FROM records WHERE id=? AND json_extract(data,'$.runId')=?").bind(owner+":collector-lock",runId).run();}
+}
