@@ -5,20 +5,19 @@ exec 9>/run/otklik-deploy.lock
 flock -w 300 9
 IFS= read -r sha
 IFS= read -r sequence
-IFS= read -r actor
-IFS= read -r token
-[[ "$sha" =~ ^[0-9a-f]{40}$ && "$sequence" =~ ^[1-9][0-9]{0,9}$ && "$actor" =~ ^[a-zA-Z0-9][a-zA-Z0-9-]{0,38}$ && -n "$token" ]]
+IFS= read -r sum
+[[ "$sha" =~ ^[0-9a-f]{40}$ && "$sequence" =~ ^[1-9][0-9]{0,9}$ && "$sum" =~ ^[0-9a-f]{64}$ ]]
 dir=/etc/otklik
 repo=ghcr.io/soltanovv/vacancies
 if [[ -f "$dir/release" ]]; then
   previous=$(awk -F= '$1=="SEQUENCE"{print $2}' "$dir/release")
-  if (( sequence < previous )); then echo 'Superseded by a newer release'; exit 0; fi
+  if (( sequence < previous )); then cat >/dev/null; echo 'Superseded by a newer release'; exit 0; fi
 fi
-temp=$(mktemp -d /run/otklik-release.XXXXXXXX)
-trap 'rm -f -- "$temp/auth.json" "$temp/old"; rmdir -- "$temp"' EXIT
-printf '%s' "$token" | podman login --authfile "$temp/auth.json" -u "$actor" --password-stdin ghcr.io >/dev/null
-unset token
-podman pull --authfile "$temp/auth.json" "$repo:$sha" >/dev/null
+temp=$(mktemp -d /var/tmp/otklik-release.XXXXXXXX)
+trap 'rm -f -- "$temp/image.tar.gz" "$temp/old"; rmdir -- "$temp"' EXIT
+(ulimit -f 524288; cat > "$temp/image.tar.gz")
+printf '%s  %s\n' "$sum" "$temp/image.tar.gz" | sha256sum --check --status
+podman load -i "$temp/image.tar.gz" >/dev/null
 image=$(podman image inspect "$repo:$sha" --format '{{.Id}}')
 revision=$(podman image inspect "$image" --format '{{index .Labels "org.opencontainers.image.revision"}}')
 [[ "$revision" == "$sha" ]]
