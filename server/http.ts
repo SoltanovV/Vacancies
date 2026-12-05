@@ -25,7 +25,7 @@ async function body(req:any,max:number){
   return Buffer.concat(chunks);
 }
 db.exec("CREATE TABLE IF NOT EXISTS invitations (digest TEXT PRIMARY KEY,owner TEXT NOT NULL,expires INTEGER NOT NULL)");
-createServer(async(req,res)=>{
+const server=createServer(async(req,res)=>{
   const url=new URL(req.url||"/",origin);
   const {pathname}=url;
   const method=req.method;
@@ -93,4 +93,9 @@ createServer(async(req,res)=>{
 }).listen(Number(process.env.PORT||3086),"127.0.0.1",()=>{
   console.log("Личный кабинет запущен на локальном порту.");
   if(process.env.DISABLE_SCHEDULER!=="1"){void tick();setInterval(()=>void tick(),60000);}
+});
+
+process.once("SIGTERM",()=>{
+  server.close(()=>{db.close();process.exit(0);});
+  setTimeout(()=>process.exit(0),8000).unref();
 });

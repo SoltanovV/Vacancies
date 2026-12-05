@@ -6,7 +6,7 @@ Wants=network-online.target
 [Service]
 Type=simple
 EnvironmentFile=/etc/otklik/release
-ExecStart=/usr/bin/podman run --pull=never --rm --name otklik-web --network host --read-only --cap-drop=ALL --security-opt=no-new-privileges --user ${APP_UID}:${APP_GID} --env-file=/etc/otklik/settings --env RELEASE_SHA=${RELEASE_SHA} -v /var/lib/otklik:/data:rw ${IMAGE}
+ExecStart=/usr/bin/podman run --pull=never --rm --replace --name otklik-web --network host --read-only --cap-drop=ALL --security-opt=no-new-privileges --user ${APP_UID}:${APP_GID} --env-file=/etc/otklik/settings --env RELEASE_SHA=${RELEASE_SHA} -v /var/lib/otklik:/data:rw ${IMAGE}
 ExecStop=/usr/bin/podman stop --ignore --time 15 otklik-web
 Restart=on-failure
 RestartSec=3
