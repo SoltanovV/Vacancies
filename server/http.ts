@@ -34,7 +34,8 @@ const server=createServer(async(req,res)=>{
   const go=(location:string)=>{res.writeHead(303,{Location:location});res.end();};
   res.setHeader("Cache-Control","private, no-store");
   res.setHeader("X-Content-Type-Options","nosniff");
-  res.setHeader("Referrer-Policy","no-referrer");
+  // Native same-origin POST forms need their Origin for the check below.
+  res.setHeader("Referrer-Policy","same-origin");
   res.setHeader("Content-Security-Policy","default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'");
   try{
     if(url.origin!==origin)return json({error:"Недопустимый адрес."},400);
