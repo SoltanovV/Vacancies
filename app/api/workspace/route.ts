@@ -32,7 +32,9 @@ export async function POST(request:Request,u:{userId:string}){
   if(b.action==="deleteSource"){await E.DB.prepare("DELETE FROM records WHERE id=? AND owner=? AND kind='source'").bind(u.userId+":"+b.id,u.userId).run();return json({ok:true});}
   if(b.action==="import"){const j=await parseJob(String(b.url),String(b.company||""));if(!await get(u.userId,j.id))await put(u.userId,"job",j.id,j);return json({ok:true,message:j.email?"Вакансия добавлена. Проверьте адрес получателя перед отправкой.":"Вакансия добавлена. Адрес для отклика не найден — укажите его из вакансии."});}
   if(b.action==="scan"){const source=await get(u.userId,String(b.id));if(!source?.url)throw Error("Источник не найден.");const result=await scanSource(u.userId,source);return json({ok:true,result,message:`${result.name}: найдено ${result.count}, новых ${result.added}. ${result.error}`});}
-  if(b.action==="searchCompanies")return json(await runCollection(u.userId));
+  if(b.action==="searchCompanies")return json(await runCollection(u.userId,"manual","companies"));
+  if(b.action==="searchBoards")return json(await runCollection(u.userId,"manual","boards"));
+  if(b.action==="searchAll")return json(await runCollection(u.userId));
   if(b.action==="searchSchedule"){const validated=validateSchedule(b);const previous=await get(u.userId,"search-schedule")||{};await put(u.userId,"settings","search-schedule",{...previous,...validated,revision:crypto.randomUUID(),lastSlot:undefined});return json({ok:true,message:validated.enabled?"Расписание поиска сохранено.":"Автоматический поиск выключен."});}
   if(b.action==="toggleSource"){const source=await get(u.userId,String(b.id));if(!source?.url)throw Error("Источник не найден.");await put(u.userId,"source",source.id,{...source,enabled:b.enabled===true});return json({ok:true});}
   if(b.action==="search"){

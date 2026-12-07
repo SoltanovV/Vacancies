@@ -3,23 +3,49 @@ export type Job = {id:string;title:string;company:string;url:string;location:str
 export const emailPattern = /[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?)+/g;
 export const dotnet = /[cс]\s*#|csharp|c-sharp|\.net\b|dotnet|asp\.net/i;
 export function hiringEmails(html:string){const text=plain(html);const all=[...new Set((text+" "+[...html.matchAll(/href=["']mailto:([^"'?]+)/gi)].map(x=>x[1]).join(" ")).match(emailPattern)||[])];return all.filter(email=>{if(/privacy|support|press|info@|sales|legal|security|example|sentry|noreply|no-reply/i.test(email))return false;if(/^(?:hr|jobs?|careers?|resume|recruit|talent|cv)(?:[._+-]|@)/i.test(email))return true;let index=text.indexOf(email);while(index>=0){if(/резюме|отдел кадров|отклик|recruit|send.{0,30}cv/i.test(text.slice(Math.max(0,index-160),index+email.length+80)))return true;index=text.indexOf(email,index+email.length);}return false;});}
-export function vacancyLinks(html:string,base:string){const links=new Set<string>();for(const a of html.matchAll(/<a\b[^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi))if(dotnet.test(plain(a[2]))){try{const u=safeUrl(new URL(a[1].replace(/&amp;/g,"&"),base).href);if(u.hostname===new URL(base).hostname&&/\/(?:vacancy|vacancies|jobs?|careers?)\//i.test(u.pathname)){u.hash="";links.add(u.href);}}catch{}}return [...links];}
+export function vacancyLinks(html:string,base:string){
+ const links=new Set<string>();
+ const origin=new URL(base);
+ function add(href:string){
+  try{
+   const url=safeUrl(new URL(href.replace(/&amp;/g,"&"),origin).href);
+   if(url.origin!==origin.origin||! /\/(?:vacancy|vacancies|jobs?|careers?)\//i.test(url.pathname))return;
+   url.hash="";
+   if(url.href!==origin.href)links.add(url.href);
+  }catch{}
+ }
+ for(const a of html.matchAll(/<a\b[^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi)){
+  if(dotnet.test(plain(a[2])))add(a[1]);
+ }
+ // Some career sites place an unlabelled link beside the title in each vacancy card.
+ for(const article of html.matchAll(/<article\b[^>]*>([\s\S]*?)<\/article>/gi)){
+  const heading=article[1].match(/<h[1-6]\b[^>]*>([\s\S]*?)<\/h[1-6]>/i);
+  if(!heading||!dotnet.test(plain(heading[1])))continue;
+  const targets=[...article[1].matchAll(/<a\b[^>]*href=["']([^"']+)["']/gi)];
+  if(targets.length===1)add(targets[0][1]);
+ }
+ return [...links];
+}
 export function plain(s:string){return s.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi," ").replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi," ").replace(/<[^>]+>/g," ").replace(/&nbsp;/g," ").replace(/&amp;/g,"&").replace(/&quot;/g,'"').replace(/&laquo;/g,"«").replace(/&raquo;/g,"»").replace(/&ndash;/g,"–").replace(/&mdash;/g,"—").replace(/&#(?:x([a-f0-9]+)|(\d+));/gi,(_,h,n)=>String.fromCodePoint(Math.min(0x10ffff,parseInt(h||n,h?16:10)))).replace(/\s+/g," ").trim();}
 export function tags(s:string){return ["C#",".NET","ASP.NET","SQL","PostgreSQL","Docker","Kubernetes","RabbitMQ","Entity Framework","Unity","WPF"].filter(t=>s.toLowerCase().includes(t.toLowerCase()));}
 export async function hash(s:string){return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(s)))).map(x=>x.toString(16).padStart(2,"0")).join("").slice(0,32);}
 export function safeUrl(s:string){const u=new URL(s);if(u.protocol!=="https:"||u.username||u.password||u.port||!u.hostname.includes(".")||/[\[\]:]/.test(u.hostname)||/^[\d.]+$/.test(u.hostname)||/(^|\.)(localhost|local|internal|test|invalid)$/.test(u.hostname))throw Error("Нужна публичная HTTPS-ссылка на сайт компании.");return u;}
 export async function publicHtml(raw:string){
  let url=safeUrl(raw);
- for(let i=0;i<4;i++){
+ const visited=new Set<string>();
+ for(let i=0;i<5;i++){
+  if(visited.has(url.href))throw Error("Сайт перенаправляет по кругу. Откройте страницу работодателя вручную.");
+  visited.add(url.href);
   const page=await fetchPublicPage(url);
   if(page.status===200)return {html:page.html,url:url.href};
   if(!page.location)throw Error("Пустое перенаправление.");
   url=safeUrl(new URL(page.location,url).href);
  }
- throw Error("Слишком много перенаправлений.");
+ throw Error("Сайт не выдал страницу после пяти перенаправлений. Откройте ссылку работодателя вручную.");
 }
 export async function parseJob(raw:string,company:string):Promise<Job>{
  const {html,url}=await publicHtml(raw);
+ if(/(?:архив|закрыта)\s*<\/title>/i.test(html)||/набор (?:по вакансии )?закрыт/i.test(plain(html.match(/<h[12]\b[^>]*>[\s\S]*?<\/h[12]>/ig)?.join(" ")||"")))throw Error("Работодатель закрыл набор на эту вакансию.");
  const heading=plain(html.match(/<h1\b[^>]*>([\s\S]*?)<\/h1>/i)?.[1]||html.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1]||"Вакансия C# / .NET");
  const main=html.match(/<main\b[^>]*>([\s\S]*?)<\/main>/i)?.[1]||html.slice(Math.max(0,html.search(/<h1\b/i)));const description=plain(main).slice(0,18000);
  if(!dotnet.test(heading+" "+description))throw Error("На странице не найдена вакансия C#/.NET.");

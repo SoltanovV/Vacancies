@@ -3,6 +3,7 @@ import { isDeveloper, inlineJobs } from "./source-parsers";
 import { russianJobsUrl, russianSkillsUrl, searchHabr, searchRussianJobs, searchRussianSkills } from "./market-search";
 import { talantoUrl, searchTalanto } from "./talanto";
 import { get, put, rows, runtime } from "./store";
+import { isBoard, selectSources } from "./source-selection.mjs";
 export const baseSources=[
  {name:"Хабр Карьера · .NET",url:"https://career.habr.com/vacancies/skills/net",kind:"board"},
  {name:"Хабр Карьера · C#",url:"https://career.habr.com/vacancies/programmist_c_sharp",kind:"board"},
@@ -40,7 +41,7 @@ async function ensureOriginalSources(owner:string){
  await runtime.DB.prepare("UPDATE records SET id=? || ':source-' || json_extract(data,'$.id'), data=json_set(data,'$.id','source-' || json_extract(data,'$.id')) WHERE owner=? AND kind='source' AND json_extract(data,'$.id') NOT LIKE 'source-%'").bind(owner,owner).run();
  await put(owner,"system","source-ids-v4",{initialized:true});
 }
-export async function ensureSources(owner: string) {
+async function ensureBoardSources(owner: string) {
  if (await get(owner,"sources-v5")) return;
  await ensureOriginalSources(owner);
  for (const [name,url] of [["Работа России · C# в описаниях и навыках",russianSkillsUrl],["Talanto · вакансии разработчиков по России",talantoUrl]]) {
@@ -48,6 +49,34 @@ export async function ensureSources(owner: string) {
   if (!await get(owner,id)) await put(owner,"source",id,{id,name,url,kind:"board",enabled:true,lastScan:null});
  }
  await put(owner,"system","sources-v5",{initialized:true});
+}
+const newSources = [
+ {name:"Галактика",url:"https://galaktika.ru/career",kind:"company"},
+ {name:"РадарИТ",url:"https://www.radarit.ru/career/",kind:"inline"},
+ {name:"SimbirSoft",url:"https://www.simbirsoft.com/vacancies/",kind:"company"},
+ {name:"МТС Банк",url:"https://job.mtsbank.ru/vacancies",kind:"company"},
+ {name:"Синтеллект (TESSA)",url:"https://www.mytessa.ru/company/career/",kind:"company"},
+ {name:"ICL",url:"https://icl.ru/career/jobs/",kind:"company"},
+ {name:"Контур · Хабр Карьера",url:"https://career.habr.com/companies/skbkontur/vacancies",kind:"board"},
+ {name:"Ozon Tech · Хабр Карьера",url:"https://career.habr.com/companies/ozon/vacancies",kind:"board"},
+];
+export async function ensureSources(owner:string) {
+ if(await get(owner,"sources-v6"))return;
+ await ensureBoardSources(owner);
+ const insert=runtime.DB.prepare("INSERT OR IGNORE INTO records (id,owner,kind,data) VALUES (?,?,?,?)");
+ const changes=[];
+ for(const source of newSources){
+  const id="source-"+await hash(source.url);
+  changes.push(insert.bind(owner+":"+id,owner,"source",JSON.stringify({...source,id,lastScan:null,enabled:true})));
+ }
+ const oldUrl=additionalSources.find(s=>s.name==="Т-Банк")!.url;
+ const oldKey=owner+":source-"+await hash(oldUrl);
+ const url="https://www.tbank.ru/career/vacancies/it/?tcareer_it_specialization=net";
+ const id="source-"+await hash(url);
+ changes.push(runtime.DB.prepare("INSERT OR IGNORE INTO records SELECT ?,owner,kind,json_set(json_remove(data,'$.status','$.error','$.lastCount','$.lastAdded'),'$.url',?,'$.id',?,'$.kind','company','$.lastScan',NULL) FROM records WHERE id=? AND owner=? AND kind='source' AND json_extract(data,'$.url')=?").bind(owner+":"+id,url,id,oldKey,owner,oldUrl));
+ changes.push(runtime.DB.prepare("DELETE FROM records WHERE id=? AND owner=? AND kind='source' AND json_extract(data,'$.url')=?").bind(oldKey,owner,oldUrl));
+ changes.push(insert.bind(owner+":sources-v6",owner,"system",'{"initialized":true}'));
+ await runtime.DB.batch(changes);
 }
 async function saveJobs(owner:string,jobs:Job[]){
  const now=new Date().toISOString();
@@ -66,6 +95,12 @@ async function saveJobs(owner:string,jobs:Job[]){
  }
  return added;
 }
+function sourceError(cause:unknown){
+ const error=cause as Error & {code?:string};
+ if(error.message.includes("HTTP 403"))return "Сайт отказал в автоматическом доступе (HTTP 403). Откройте ссылку работодателя вручную.";
+ if(error.name==="AbortError"||error.code==="ECONNRESET"||error.code==="ERR_STREAM_PREMATURE_CLOSE")return "Сайт прервал загрузку страницы. Повторите проверку позже.";
+ return error.message;
+}
 export async function scanSource(owner:string,source:any){
  const started=Date.now();let count=0;let added=0;let detailsFailed=0;
  try{
@@ -78,27 +113,29 @@ export async function scanSource(owner:string,source:any){
    if(isDeveloper(job.title,job.description)&&!/вакансия (?:закрыта|в архиве)|приём откликов завершён/i.test(job.description))jobs=[job];
   }else{
   const {html,url}=await publicHtml(source.url);
+  if(!isBoard(source)&&isBoard({url}))throw Error("Карьерная страница перенаправляет на агрегатор.");
   if(new URL(url).hostname==="career.habr.com")({jobs,warning}=await searchHabr(html,url));
   else if(source.kind==="inline")jobs=await inlineJobs(html,url,source.name);
   else {
    const links=vacancyLinks(html,url).slice(0,40);
-   for(let i=0;i<links.length;i+=3){const batch=await Promise.allSettled(links.slice(i,i+3).map(link=>parseJob(link,source.name)));for(const r of batch)if(r.status==="fulfilled"&&isDeveloper(r.value.title,r.value.description))jobs.push(r.value);else detailsFailed++;}
+   for(let i=0;i<links.length;i+=3){const batch=await Promise.allSettled(links.slice(i,i+3).map(link=>parseJob(link,source.name)));for(const r of batch)if(r.status==="rejected"){detailsFailed++;}else if(isDeveloper(r.value.title,r.value.description))jobs.push(r.value);}
    if(!jobs.length)jobs=await inlineJobs(html,url,source.name);
   }
   }
+  if(!isBoard(source))jobs=jobs.filter(job=>!isBoard(job));
   count=new Set(jobs.map(j=>j.id)).size;added=await saveJobs(owner,jobs);
   const error=warning||(detailsFailed?`Не удалось разобрать страниц: ${detailsFailed}`:"");
   const status=error?(count?"partial":"error"):count?"ok":"empty";
   await put(owner,"source",source.id,{...source,nextPage,lastScan:new Date().toISOString(),lastCount:count,lastAdded:added,status,error,durationMs:Date.now()-started});return {name:source.name,status,count,added,error};
- }catch(e){const error=(e as Error).message;await put(owner,"source",source.id,{...source,lastScan:new Date().toISOString(),status:"error",error,durationMs:Date.now()-started});return {name:source.name,status:"error",count:0,added:0,error};}
+ }catch(e){const error=sourceError(e);await put(owner,"source",source.id,{...source,lastScan:new Date().toISOString(),lastCount:null,lastAdded:0,status:"error",error,durationMs:Date.now()-started});return {name:source.name,status:"error",count:0,added:0,error};}
 }
-export async function runCollection(owner:string,trigger="manual"){
+export async function runCollection(owner:string,trigger="manual",scope:"all"|"companies"|"boards"="all"){
  await ensureSources(owner);
  const runId=crypto.randomUUID(),now=new Date().toISOString();const lock=await runtime.DB.prepare("INSERT INTO records (id,owner,kind,data) VALUES (?,?,?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data WHERE json_extract(records.data,'$.expires') < ?").bind(owner+":collector-lock",owner,"lock",JSON.stringify({runId,expires:Date.now()+600000}),Date.now()).run();
  if(!lock.meta.changes)return {ok:false,running:true,message:"Поиск уже выполняется. Дождитесь завершения."};
- const results:any[]=[];const run:any={id:runId,trigger,startedAt:now,status:"running",sources:0,added:0,companies:0,results:[]};await put(owner,"search-run","search-run",run);
+ const results:any[]=[];const run:any={id:runId,trigger,scope,startedAt:now,status:"running",sources:0,added:0,companies:0,results:[]};await put(owner,"search-run","search-run",run);
  try{
-  const sources=(await rows(owner,"source")).filter((s:any)=>s.enabled!==false);
+  const sources=selectSources(await rows(owner,"source"),scope);
   for(let i=0;i<sources.length;i+=2){results.push(...await Promise.all(sources.slice(i,i+2).map((s:any)=>scanSource(owner,s))));run.results=results;run.sources=results.length;run.added=results.reduce((n,r)=>n+r.added,0);await put(owner,"search-run","search-run",run);}
   const all=(await runtime.DB.prepare("SELECT json_extract(data,'$.company') AS company, json_extract(data,'$.email') AS email FROM records WHERE owner=? AND kind='job'").bind(owner).all()).results;
   const key=(j:any)=>String(j.company).trim().toLowerCase();
