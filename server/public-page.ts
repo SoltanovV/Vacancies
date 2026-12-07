@@ -8,9 +8,9 @@ import bankRoot from "./russian-trusted-root.crt";
 import ipaddr from "ipaddr.js";
 
 // https://gu-st.ru/content/lending/russian_trusted_root_ca_pem.crt
-const bankHosts = new Set(["www.tbank.ru", "job.mtsbank.ru"]);
+const bankHosts = new Set(["www.tbank.ru", "job.mtsbank.ru", "job.alfabank.ru"]);
 const bankAuthorities = [...rootCertificates, bankRoot];
-export async function fetchPublicPage(url:URL){
+export async function fetchPublicPage(url:URL,contentType:"text/html"|"application/json"="text/html"){
   const addresses=await lookup(url.hostname,{all:true,family:4});
   if(!addresses.length||addresses.some(({address})=>ipaddr.parse(address).range()!=="unicast"))throw Error("Нужен сайт с публичным адресом.");
   // Connect directly to the checked address, keeping the original hostname for TLS.
@@ -20,7 +20,7 @@ export async function fetchPublicPage(url:URL){
       headers:{host:url.host,"user-agent":"PersonalDotnetJobFinder/1.0","accept-encoding":"gzip"}},response=>{
       const status=response.statusCode||500;
       if(status>=300&&status<400){response.destroy();return resolve({status,location:response.headers.location,html:""});}
-      if(status!==200||!response.headers["content-type"]?.includes("text/html")){
+      if(status!==200||!response.headers["content-type"]?.includes(contentType)){
         response.destroy();return reject(Error("Страница недоступна (HTTP "+status+")."));
       }
       const chunks:Buffer[]=[];

@@ -1,3 +1,4 @@
+import { isAlfaCatalog, searchAlfa } from "./alfa";
 import { hash, Job, parseJob, plain, publicHtml, safeUrl, tags, vacancyLinks, dotnet, emailPattern } from "./jobs";
 import { isDeveloper, inlineJobs } from "./source-parsers";
 import { russianJobsUrl, russianSkillsUrl, searchHabr, searchRussianJobs, searchRussianSkills } from "./market-search";
@@ -108,6 +109,7 @@ export async function scanSource(owner:string,source:any){
   if(source.url===russianJobsUrl)({jobs,warning}=await searchRussianJobs());
   else if(source.url===russianSkillsUrl)({jobs,warning,nextPage}=await searchRussianSkills(Number(source.nextPage)||1));
   else if(source.url===talantoUrl)({jobs,warning}=await searchTalanto());
+  else if(isAlfaCatalog(source.url))({jobs,warning}=await searchAlfa(source.url));
   else if(source.kind==="detail"){
    const job=await parseJob(source.url,source.name);
    if(isDeveloper(job.title,job.description)&&!/вакансия (?:закрыта|в архиве)|приём откликов завершён/i.test(job.description))jobs=[job];
