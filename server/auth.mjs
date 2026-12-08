@@ -6,23 +6,25 @@ const cost={N:65536,r:8,p:1,maxmem:96*1024*1024};
 const sessionAge=7*86400;
 const digest=value=>createHash("sha256").update(value).digest("hex");
 export const normalize=login=>String(login||"").trim().toLowerCase();
-export function setPassword(id,password) {
+function passwordFields(password) {
   if (typeof password!=="string"||password.length<12||Buffer.byteLength(password)>256) throw Error("Пароль должен содержать минимум 12 символов и занимать до 256 байт.");
   const salt=randomBytes(16).toString("hex");
   const hash=scryptSync(password,salt,64,cost).toString("hex");
+  return {salt,hash};
+}
+export function setPassword(id,password) {
+  const {salt,hash}=passwordFields(password);
   db.prepare("UPDATE accounts SET salt=?,hash=? WHERE id=?").run(salt,hash,id);
   db.prepare("DELETE FROM sessions WHERE owner=?").run(id);
 }
-export function createAccount(login,password) {
+export function createAccount(login,password,{verifiedEmail=false}={}) {
   login=normalize(login);
   if(!/^[a-z0-9][a-z0-9@._+-]{1,119}$/.test(login))throw Error("Логин должен содержать от 2 до 120 латинских букв, цифр или знаков @ . _ + -.");
   const id=randomUUID();
-  db.exec("BEGIN IMMEDIATE");
-  try {
-    db.prepare("INSERT INTO accounts VALUES (?,?, '', '', (SELECT COUNT(*)=0 FROM accounts))").run(id,login);
-    setPassword(id,password);
-    db.exec("COMMIT");return id;
-  }catch(error){db.exec("ROLLBACK");throw error;}
+  const {salt,hash}=passwordFields(password);
+  db.prepare("INSERT INTO accounts(id,login,salt,hash,mail_owner,email_verified_at) VALUES (?,?,?,?,(SELECT ? AND COUNT(*)=0 FROM accounts),?)")
+    .run(id,login,salt,hash,Number(!verifiedEmail),verifiedEmail?Date.now():null);
+  return id;
 }
 const dummySalt=randomBytes(16).toString("hex");
 const dummyHash=randomBytes(64);

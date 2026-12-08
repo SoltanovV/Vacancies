@@ -7,5 +7,5 @@ const {build}=require(require.resolve("esbuild",{paths:[...paths,process.cwd()]}
 mkdirSync("build",{recursive:true});
 const options={loader:{".crt":"text"},bundle:true,nodePaths:paths,logLevel:"info",target:"es2022",minify:false};
 await build({...options,entryPoints:["app/main.tsx"],outfile:"public/app.js",platform:"browser",jsx:"automatic",minify:true,define:{"process.env.NODE_ENV":'"production"'}});
-await build({...options,entryNames:"[name]",entryPoints:["server/http.ts","server/admin.mjs","lib/collector.ts"],outdir:"build",format:"esm",outExtension:{".js":".mjs"},platform:"node",target:"node24"});
+await build({...options,entryNames:"[name]",entryPoints:["server/http.ts","server/admin.mjs","lib/collector.ts"],outdir:"build",format:"esm",external:["nodemailer"],outExtension:{".js":".mjs"},platform:"node",target:"node24"});
 copyFileSync("server/schema.sql","build/schema.sql");

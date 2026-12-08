@@ -18,6 +18,8 @@ try {
     CREATE TABLE IF NOT EXISTS files (key TEXT PRIMARY KEY, content BLOB NOT NULL);
     CREATE INDEX IF NOT EXISTS by_owner_kind ON records(owner,kind);
   `);
+  if(!db.prepare("PRAGMA table_info(accounts)").all().some(column=>column.name==="email_verified_at"))
+    db.exec("ALTER TABLE accounts ADD COLUMN email_verified_at INTEGER");
   db.exec("COMMIT");
 } catch (error) { db.exec("ROLLBACK"); throw error; }
 

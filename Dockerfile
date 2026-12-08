@@ -10,6 +10,7 @@ RUN npm run build && npm test
 
 FROM base
 WORKDIR /app
+COPY --from=build /app/node_modules/nodemailer ./node_modules/nodemailer
 COPY --from=build /app/build ./build
 COPY --from=build /app/public ./public
 ENV DATA_DIR=/data PORT=3086 NODE_ENV=production

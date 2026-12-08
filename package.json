@@ -2,6 +2,6 @@
   "name":"personal-otklik","version":"1.0.0","private":true,"type":"module",
   "engines":{"node":">=24.0.0"},
   "scripts":{"build":"node build.mjs","test":"node --test test/*.test.mjs","start":"node build/http.mjs"},
-  "dependencies":{"ipaddr.js":"2.4.0","lucide-react":"1.31.0","react":"19.2.6","react-dom":"19.2.6"},
+  "dependencies":{"ipaddr.js":"2.4.0","lucide-react":"1.31.0","nodemailer":"10.6.4","react":"19.2.6","react-dom":"19.2.6"},
   "devDependencies":{"esbuild":"0.28.0"}
 }

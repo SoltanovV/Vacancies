@@ -25,6 +25,17 @@ npm start
 
 В настройках Actions используются секрет `OTKLIK_DEPLOY_KEY` и переменные `OTKLIK_HOST`, `OTKLIK_KNOWN_HOST`, `OTKLIK_ORIGIN`. Доступ к GHCR предоставляется токеном текущего job. Рабочие данные находятся в `/var/lib/otklik` на VPS. Для согласованной резервной копии остановите сервис, скопируйте этот каталог и вновь запустите сервис. В копию входит ключ шифрования подключений Gmail.
 
-## Почта
+## Регистрация по почте
+
+Настройки отправителя кодов задаются в `/etc/otklik/settings` на VPS. Для отдельного ящика Gmail достаточно двух переменных:
+
+```ini
+REGISTRATION_SMTP_USER=register@example.com
+REGISTRATION_SMTP_PASSWORD=пароль_приложения
+```
+
+Gmail по умолчанию использует TLS на порту 465. Для другого SMTP задайте `REGISTRATION_SMTP_HOST`, `REGISTRATION_SMTP_PORT` (465 или 587) и, если нужен другой разрешённый адрес отправителя, `REGISTRATION_SMTP_FROM`. После настройки перезапустите `otklik.service`. До настройки отправителя форма регистрации недоступна. Настройки почты для откликов задаются отдельно.
+
+## Почта для откликов
 
 Включите Gmail API для своего OAuth web client и укажите разрешённый redirect URI `PUBLIC_ORIGIN/gmail/callback` с фактическим адресом сайта. Добавьте `GMAIL_CLIENT_ID` и `GMAIL_CLIENT_SECRET` в файл `/etc/otklik/settings` на сервере и перезапустите `otklik.service`. Если приложение Google в тестовом режиме, добавьте оба Gmail-адреса в тестовые пользователи. Каждый подключает свою почту из раздела «Мой аккаунт».
