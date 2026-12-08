@@ -28,7 +28,7 @@
 
 :root[data-theme="light"] { color-scheme: light; }
 :root[data-theme="dark"] { color-scheme: dark; }
-:root[data-layout="cards"] {
+:root[data-palette="green"] {
   --bg: light-dark(#f4f2e9, #151d19);
   --surface: light-dark(#fffdf6, #202c25);
   --surface-soft: light-dark(#eaece0, #2a3930);
@@ -46,7 +46,7 @@
 }
 
 body { font-family: Inter, system-ui, sans-serif; }
-:root[data-layout="cards"] body { font-family: "DM Sans", Inter, system-ui, sans-serif; }
+:root[data-palette="green"] body { font-family: "DM Sans", Inter, system-ui, sans-serif; }
 a[href]:focus-visible, button:focus-visible, select:focus-visible { outline-offset: 3px; }
 
 .sidebar {
@@ -77,19 +77,19 @@ a[href]:focus-visible, button:focus-visible, select:focus-visible { outline-offs
 .theme-switch { padding-left: 5px; color: var(--muted); }
 .theme-switch select { background-image: none; appearance: auto; font-size: 13px; padding: 5px 7px; min-height: 37px; }
 
-:root[data-layout="cards"] .app-shell { display: block; }
-:root[data-layout="cards"] .sidebar {
+:root[data-palette="green"] .app-shell { display: block; }
+:root[data-palette="green"] .sidebar {
   position: relative; inset: auto; z-index: auto;
   width: 100%; padding: 10px 24px; border-right: 0; border-bottom: 1px solid var(--line);
   display: flex; flex-direction: row; align-items: center; gap: 12px 22px; flex-wrap: wrap;
 }
-:root[data-layout="cards"] .sidebar .brand { margin: 0; }
-:root[data-layout="cards"] .sidebar nav { display: flex; flex-wrap: wrap; gap: 4px; width: auto; }
-:root[data-layout="cards"] .nav-item { width: auto; margin: 0; padding: 7px 8px; }
-:root[data-layout="cards"] .nav-item svg { width: 14px; height: 14px; flex-basis: 14px; }
-:root[data-layout="cards"] .sidebar-bottom { display: none; }
-:root[data-layout="cards"] .workspace { margin-left: 0; width: 100%; }
-:root[data-layout="cards"] main { max-width: 1340px; }
+:root[data-palette="green"] .sidebar .brand { margin: 0; }
+:root[data-palette="green"] .sidebar nav { display: flex; flex-wrap: wrap; gap: 4px; width: auto; }
+:root[data-palette="green"] .nav-item { width: auto; margin: 0; padding: 7px 8px; }
+:root[data-palette="green"] .nav-item svg { width: 14px; height: 14px; flex-basis: 14px; }
+:root[data-palette="green"] .sidebar-bottom { display: none; }
+:root[data-palette="green"] .workspace { margin-left: 0; width: 100%; }
+:root[data-palette="green"] main { max-width: 1340px; }
 
 .app-shell[data-section="jobs"] main { padding-top: 21px; }
 .app-shell[data-section="jobs"] .page-heading { margin-bottom: 16px; }
@@ -141,17 +141,17 @@ a[href]:focus-visible, button:focus-visible, select:focus-visible { outline-offs
   .topbar .breadcrumb { display: none; }
 }
 @media (max-width: 820px) {
-  :root:not([data-layout="cards"]) { --sidebar-width: 65px; }
-  :root:not([data-layout="cards"]) .sidebar { align-items: center; padding: 15px 7px 0; }
-  :root:not([data-layout="cards"]) .sidebar .brand { margin: 0 0 18px; }
-  :root:not([data-layout="cards"]) .sidebar .brand>span:last-child,
-  :root:not([data-layout="cards"]) .sidebar .nav-item>span,
-  :root:not([data-layout="cards"]) .sidebar .nav-count,
-  :root:not([data-layout="cards"]) .sidebar-bottom { display: none; }
-  :root:not([data-layout="cards"]) .sidebar .nav-item { justify-content: center; min-height: 42px; }
-  :root[data-layout="cards"] .sidebar { gap: 7px 13px; padding: 9px 14px; }
-  :root[data-layout="cards"] .sidebar .brand>span:last-child, :root[data-layout="cards"] .nav-item>span { display: inline; }
-  :root[data-layout="cards"] .nav-item { min-height: 36px; }
+  :root:not([data-palette="green"]) { --sidebar-width: 65px; }
+  :root:not([data-palette="green"]) .sidebar { align-items: center; padding: 15px 7px 0; }
+  :root:not([data-palette="green"]) .sidebar .brand { margin: 0 0 18px; }
+  :root:not([data-palette="green"]) .sidebar .brand>span:last-child,
+  :root:not([data-palette="green"]) .sidebar .nav-item>span,
+  :root:not([data-palette="green"]) .sidebar .nav-count,
+  :root:not([data-palette="green"]) .sidebar-bottom { display: none; }
+  :root:not([data-palette="green"]) .sidebar .nav-item { justify-content: center; min-height: 42px; }
+  :root[data-palette="green"] .sidebar { gap: 7px 13px; padding: 9px 14px; }
+  :root[data-palette="green"] .sidebar .brand>span:last-child, :root[data-palette="green"] .nav-item>span { display: inline; }
+  :root[data-palette="green"] .nav-item { min-height: 36px; }
   :root[data-layout="cards"] .vacancy-list { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 500px) {
