@@ -29,3 +29,11 @@
 .job-indicators .match-score{background:#e8edff;color:#253ea1;white-space:nowrap}
 .match-detail{margin:12px 0;padding:12px 14px;border:1px solid #dce5f6;border-radius:10px;background:#f4f7ff}
 .match-detail p{margin:4px 0 0;font-size:14px}
+
+.vacancy-list-heading { scroll-margin-top: 20px; }
+.vacancy-pagination { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; margin-top: 16px; }
+.vacancy-page-range { color: #4e5870; font-size: 13px; white-space: nowrap; }
+.vacancy-page-buttons { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; }
+.vacancy-page-item { display: flex; align-items: center; gap: 5px; }
+.vacancy-page-buttons .pill { min-width: 34px; min-height: 34px; padding: 4px 8px; }
+.vacancy-page-buttons .secondary { min-height: 34px; }
