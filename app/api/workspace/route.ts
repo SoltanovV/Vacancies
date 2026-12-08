@@ -1,4 +1,6 @@
-import {visitFeed} from "../../../server/feed.mjs";
+import {getViewedJobs, markJobViewed, visitFeed} from "../../../server/feed.mjs";
+import {resumeMatch} from "../../../server/resume-match.mjs";
+import {matchJob} from "../../../lib/job-match.mjs";
 import {connected,refreshToken} from "../../../server/gmail.mjs";
 import { runtime as env } from "../../../server/storage.mjs";
 
@@ -24,7 +26,19 @@ export async function POST(request:Request,u:{userId:string}){
    await put(u.userId,"profile","profile",{...p,resumeKey:key,resumeName:file.name.replace(/[\r\n"\\]/g,"_").slice(0,120)});if(old)await E.BUCKET.delete(old);return json({ok:true});
   }
   const b=await request.json() as any;
-  if(b.action==="visitFeed")return json(visitFeed(u.userId));
+  if(b.action==="visitFeed"){
+   const owner=u.userId;
+   const ranking=await resumeMatch(owner,await get(owner,"profile"));
+   const feed=visitFeed(owner);
+   const scores=ranking.state==="ready"
+    ? feed.jobs.map(job=>[job.id,matchJob(job,ranking.skills)])
+    : [];
+   return json({...feed,viewedIds:getViewedJobs(owner),scores,matchState:ranking.state});
+  }
+  if(b.action==="viewJob"){
+   if(typeof b.id!=="string"||!markJobViewed(u.userId,b.id))return json({error:"Вакансия не найдена."},404);
+   return json({ok:true});
+  }
   if(b.action==="profile"){
    const old=await get(u.userId,"profile")||{};await put(u.userId,"profile","profile",{...old,name:String(b.name||"").slice(0,120),email:String(b.email||"").trim().slice(0,160),level:String(b.level||"any").slice(0,30),city:String(b.city||"").slice(0,120),letter:String(b.letter||"").slice(0,10000),subject:String(b.subject||"").slice(0,200),dailyLimit:Math.min(30,Math.max(1,Number(b.dailyLimit)||10))});return json({ok:true});
   }

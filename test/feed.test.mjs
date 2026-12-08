@@ -5,7 +5,7 @@ import {tmpdir} from "node:os";
 import {join} from "node:path";
 process.env.DATA_DIR=mkdtempSync(join(tmpdir(),"otklik-visit-"));
 const {db}=await import("../server/storage.mjs");
-const {visitFeed}=await import("../server/feed.mjs");
+const {visitFeed,getViewedJobs,markJobViewed}=await import("../server/feed.mjs");
 const add=(owner,id,status="new")=>db.prepare("INSERT INTO records VALUES (?,?,?,?)").run(owner+":"+id,owner,"job",JSON.stringify({id,status}));
 
 test("visits track new cards per account and retain them across reloads",()=>{
@@ -22,3 +22,14 @@ test("visits track new cards per account and retain them across reloads",()=>{
   assert.equal(next.jobs.length,4);
 });
 
+
+test("opening a card persists for its owner and only for that owner",()=>{
+  add("alice","common");
+  add("bob","common");
+  add("alice","private");
+  assert.equal(markJobViewed("bob","private"),false);
+  assert.equal(markJobViewed("alice","common"),true);
+  assert.equal(markJobViewed("alice","common"),true);
+  assert.deepEqual(getViewedJobs("alice"),["common"]);
+  assert.deepEqual(getViewedJobs("bob"),[]);
+});

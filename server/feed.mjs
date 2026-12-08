@@ -24,3 +24,15 @@ export function visitFeed(owner, now = Date.now()) {
   }
 }
 
+
+export function getViewedJobs(owner) {
+  return db.prepare("SELECT substr(id, ?) AS jobId FROM records WHERE owner=? AND kind='job-view'")
+    .all((owner + ":view:").length + 1, owner).map(row => row.jobId);
+}
+
+export function markJobViewed(owner, id) {
+  const job = db.prepare("SELECT 1 FROM records WHERE owner=? AND id=? AND kind='job'").get(owner, owner + ":" + id);
+  if (!job) return false;
+  db.prepare("INSERT OR IGNORE INTO records(id,owner,kind,data) VALUES(?,?,'job-view','{}')").run(owner + ":view:" + id, owner);
+  return true;
+}

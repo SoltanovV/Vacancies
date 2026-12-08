@@ -1,11 +1,14 @@
-FROM node:24-bookworm-slim AS build
+FROM node:24-bookworm-slim AS base
+RUN apt-get update && apt-get install -y --no-install-recommends poppler-utils && rm -rf /var/lib/apt/lists/*
+
+FROM base AS build
 WORKDIR /app
 COPY package*.json ./
 RUN npm ci --no-audit --no-fund
 COPY . .
 RUN npm run build && npm test
 
-FROM node:24-bookworm-slim
+FROM base
 WORKDIR /app
 COPY --from=build /app/build ./build
 COPY --from=build /app/public ./public

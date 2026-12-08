@@ -1,0 +1,43 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {spawnSync} from "node:child_process";
+import {mkdtempSync} from "node:fs";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
+process.env.DATA_DIR=mkdtempSync(join(tmpdir(),"otklik-resume-"));
+const {db}=await import("../server/storage.mjs");
+const {resumeMatch}=await import("../server/resume-match.mjs");
+
+function pdf(text) {
+  const stream="BT /F1 14 Tf 50 700 Td ("+text+") Tj ET\n";
+  const objects=[
+    "<< /Type /Catalog /Pages 2 0 R >>",
+    "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
+    "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    "<< /Length "+stream.length+" >>\nstream\n"+stream+"endstream"
+  ];
+  let output="%PDF-1.4\n";
+  const offsets=["0000000000 65535 f \n"];
+  for (const [index,object] of objects.entries()) {
+    offsets.push(String(output.length).padStart(10,"0")+" 00000 n \n");
+    output+=(index+1)+" 0 obj\n"+object+"\nendobj\n";
+  }
+  return Buffer.from(output+"xref\n0 "+offsets.length+"\n"+offsets.join("")+
+    "trailer\n<< /Size "+offsets.length+" /Root 1 0 R >>\nstartxref\n"+output.length+"\n%%EOF\n");
+}
+
+const toolAvailable=spawnSync("pdftotext",["-v"],{windowsHide:true}).status===0;
+test("ranking reads existing PDF files and recomputes when a new one is uploaded",{
+  skip:!toolAvailable && process.platform==="win32"
+},async()=>{
+  db.prepare("INSERT INTO files VALUES (?,?)").run("legacy/resume.pdf",pdf("C# .NET PostgreSQL"));
+  db.prepare("INSERT INTO files VALUES (?,?)").run("second/resume.pdf",pdf("Java Docker"));
+  assert.deepEqual(await resumeMatch("alice",{resumeKey:"legacy/resume.pdf"}),{
+    state:"ready",skills:["C#",".NET","PostgreSQL"]
+  });
+  assert.deepEqual(await resumeMatch("alice",{resumeKey:"second/resume.pdf"}),{
+    state:"ready",skills:["Docker","Java"]
+  });
+  assert.deepEqual(resumeMatch("bob",{}),{state:"missing",skills:[]});
+});
