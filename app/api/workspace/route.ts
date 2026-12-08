@@ -1,3 +1,4 @@
+import {visitFeed} from "../../../server/feed.mjs";
 import {connected,refreshToken} from "../../../server/gmail.mjs";
 import { runtime as env } from "../../../server/storage.mjs";
 
@@ -23,6 +24,7 @@ export async function POST(request:Request,u:{userId:string}){
    await put(u.userId,"profile","profile",{...p,resumeKey:key,resumeName:file.name.replace(/[\r\n"\\]/g,"_").slice(0,120)});if(old)await E.BUCKET.delete(old);return json({ok:true});
   }
   const b=await request.json() as any;
+  if(b.action==="visitFeed")return json(visitFeed(u.userId));
   if(b.action==="profile"){
    const old=await get(u.userId,"profile")||{};await put(u.userId,"profile","profile",{...old,name:String(b.name||"").slice(0,120),email:String(b.email||"").trim().slice(0,160),level:String(b.level||"any").slice(0,30),city:String(b.city||"").slice(0,120),letter:String(b.letter||"").slice(0,10000),subject:String(b.subject||"").slice(0,200),dailyLimit:Math.min(30,Math.max(1,Number(b.dailyLimit)||10))});return json({ok:true});
   }

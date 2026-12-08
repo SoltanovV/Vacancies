@@ -1,0 +1,26 @@
+import {db} from "./storage.mjs";
+
+const visitGap = 30 * 60 * 1000;
+
+export function visitFeed(owner, now = Date.now()) {
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const key = owner + ":feed-visit";
+    const saved = db.prepare("SELECT data FROM records WHERE id=? AND owner=?").get(key, owner);
+    const previous = saved && JSON.parse(saved.data);
+    const jobs = db.prepare("SELECT data FROM records WHERE owner=? AND kind='job'").all(owner).map(row => JSON.parse(row.data));
+    const snapshot = jobs.map(job => job.id);
+    let baseline = previous?.baseline ?? snapshot;
+    if (previous && now - previous.lastVisit >= visitGap) baseline = previous.snapshot;
+    const known = new Set(baseline);
+    const freshIds = jobs.filter(job => job.status !== "hidden" && !known.has(job.id)).map(job => job.id);
+    const state = JSON.stringify({baseline, snapshot, lastVisit: now});
+    db.prepare("INSERT INTO records(id,owner,kind,data) VALUES(?,?,'feed-visit',?) ON CONFLICT(id) DO UPDATE SET data=excluded.data WHERE records.owner=excluded.owner").run(key, owner, state);
+    db.exec("COMMIT");
+    return {jobs, freshIds, firstVisit: !previous};
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw error;
+  }
+}
+
