@@ -2,12 +2,13 @@ import {groupVacancies,isBoardJob} from "./vacancy-records.mjs";
 import { isAlfaCatalog, searchAlfa } from "./alfa";
 import { hash, Job, parseJob, plain, publicHtml, safeUrl, tags, vacancyLinks, dotnet, emailPattern } from "./jobs";
 import { isDeveloper, inlineJobs } from "./source-parsers";
-import { russianJobsUrl, russianSkillsUrl, searchHabr, searchRussianJobs, searchRussianSkills } from "./market-search";
+import { russianJobsUrl, russianSkillsUrl, searchHabr, searchHabrKeywords, searchRussianJobs, searchRussianSkills } from "./market-search";
 import { talantoUrl, searchTalanto } from "./talanto";
 import { get, put, rows, runtime } from "./store";
 import { isBoard, selectSources } from "./source-selection.mjs";
 import {careerSitemap,linkedJobs,structuredCareerJobs} from "./career-pages";
 import {postingUrl} from "./vacancy-records.mjs";
+import {defaultSearchKeywords,enabledSearchKeywords,extraSearchTerms} from "./search-keywords.mjs";
 export const baseSources=[
  {name:"Хабр Карьера · .NET",url:"https://career.habr.com/vacancies/skills/net",kind:"board"},
  {name:"Хабр Карьера · C#",url:"https://career.habr.com/vacancies/programmist_c_sharp",kind:"board"},
@@ -120,26 +121,70 @@ function sourceError(cause:unknown){
  if(error.name==="AbortError"||error.code==="ECONNRESET"||error.code==="ERR_STREAM_PREMATURE_CLOSE")return "Сайт прервал загрузку страницы. Повторите проверку позже.";
  return error.message;
 }
-export async function scanSource(owner:string,source:any){
+export async function savedSearchKeywords(owner:string):Promise<{text:string;enabled:boolean}[]|undefined>{
+ return (await get(owner,"search-keywords"))?.items;
+}
+
+function isGeneralHabr(raw:string){
+ try{
+  const url=new URL(raw);
+  return url.origin==="https://career.habr.com"&&/^\/vacancies(?:\/skills\/[^/]+|\/programmist_c_sharp)?\/?$/.test(url.pathname);
+ }catch{return false;}
+}
+
+function habrKeywordIsEnabled(raw:string,keywords?:readonly string[]){
+ if(!keywords||!isGeneralHabr(raw))return true;
+ const url=new URL(raw);
+ const fixed=url.pathname.includes("/skills/net")?".net":
+  url.pathname.includes("/programmist_c_sharp")?"c#":url.searchParams.get("q")?.toLowerCase();
+ return !fixed||!["c#",".net","asp.net"].includes(fixed)||keywords.some(word=>word.toLowerCase()===fixed);
+}
+
+type SourceSearchOptions={keywords?:readonly string[];habrTerms?:readonly string[];extraRussia?:boolean};
+
+export async function scanSource(owner:string,source:any,options?:SourceSearchOptions){
+ const keywords=options?options.keywords:enabledSearchKeywords(await savedSearchKeywords(owner));
+ if(keywords?.length===0)return {name:source.name,status:"empty",count:0,added:0,error:"Все ключевые слова отключены."};
+ const failed=(reason:any)=>reason?.code!=="VACANCY_KEYWORDS_MISMATCH";
  const started=Date.now();let count=0;let added=0;let detailsFailed=0;
  try{
-  let jobs:Job[]=[],warning="",nextPage=source.nextPage;
-  if(source.url===russianJobsUrl)({jobs,warning}=await searchRussianJobs());
-  else if(source.url===russianSkillsUrl)({jobs,warning,nextPage}=await searchRussianSkills(Number(source.nextPage)||1));
-  else if(source.url===talantoUrl)({jobs,warning}=await searchTalanto());
-  else if(isAlfaCatalog(source.url))({jobs,warning}=await searchAlfa(source.url));
+  let jobs:Job[]=[],warning="",nextPage=source.nextPage,nextKeyword=source.nextKeyword;
+  if(source.url===russianJobsUrl)({jobs,warning}=await searchRussianJobs(keywords));
+  else if(source.url===russianSkillsUrl){
+   nextKeyword=keywords?.find(word=>word.toLowerCase()==="c#")??keywords?.[0]??"C#";
+   const page=(source.nextKeyword??"C#")===nextKeyword?Number(source.nextPage)||1:1;
+   ({jobs,warning,nextPage}=await searchRussianSkills(page,nextKeyword,keywords));
+   if(keywords&&(!options||options.extraRussia)){
+    const remaining=keywords.filter(word=>word!==nextKeyword);
+    const additional=await searchRussianJobs(remaining);
+    jobs.push(...additional.jobs);
+    warning=[warning,additional.warning].filter(Boolean).join(" ");
+   }
+  }
+  else if(source.url===talantoUrl)({jobs,warning}=await searchTalanto(keywords));
+  else if(isAlfaCatalog(source.url))({jobs,warning}=await searchAlfa(source.url,keywords));
   else if(source.kind==="detail"){
-   const job=await parseJob(source.url,source.name);
-   if(isDeveloper(job.title,job.description)&&!/вакансия (?:закрыта|в архиве)|приём откликов завершён/i.test(job.description))jobs=[job];
+   const parsed=await parseJob(source.url,source.name,undefined,keywords).catch(error=>{if(failed(error))throw error;});
+   if(parsed&&isDeveloper(parsed.title,parsed.description,keywords)&&!/вакансия (?:закрыта|в архиве)|приём откликов завершён/i.test(parsed.description))jobs=[parsed];
+  }else if(keywords&&!habrKeywordIsEnabled(source.url,keywords)){
+   ({jobs,warning}=await searchHabrKeywords(keywords,options?.habrTerms??keywords));
   }else{
   const {html,url}=await publicHtml(source.url);
   if(!isBoard(source)&&isBoard({url}))throw Error("Карьерная страница перенаправляет на агрегатор.");
-  if(new URL(url).hostname==="career.habr.com")({jobs,warning}=await searchHabr(html,url));
-  else if(source.kind==="inline")jobs=await inlineJobs(html,url,source.name);
+  if(new URL(url).hostname==="career.habr.com"){
+   ({jobs,warning}=await searchHabr(html,url,keywords));
+   const terms=options?options.habrTerms:isGeneralHabr(url)?keywords:undefined;
+   if(keywords?.length&&terms?.length){
+    const additional=await searchHabrKeywords(keywords,terms);
+    jobs.push(...additional.jobs);
+    warning=[warning,additional.warning].filter(Boolean).join(" ");
+   }
+  }
+  else if(source.kind==="inline")jobs=await inlineJobs(html,url,source.name,keywords);
   else if(source.kind==="career"){
    const page=new URL(url);
-   jobs=await structuredCareerJobs(html,page,source.name);
-   const links=new Set([...vacancyLinks(html,url),...linkedJobs(html,page)]);
+   jobs=await structuredCareerJobs(html,page,source.name,Date.now(),keywords);
+   const links=new Set([...vacancyLinks(html,url,keywords),...linkedJobs(html,page,keywords)]);
    const signal=AbortSignal.timeout(18000);
    if(!jobs.length&&!links.size){
     for(const entry of await careerSitemap(page,signal))if(postingUrl(entry.href))links.add(entry.href);
@@ -149,27 +194,27 @@ export async function scanSource(owner:string,source:any){
     const batch=await Promise.allSettled(remaining.slice(i,i+3).map(async link=>{
      const detail=await publicHtml(link,signal);
      if(isBoard({url:detail.url}))return [];
-     const structured=await structuredCareerJobs(detail.html,new URL(detail.url),source.name);
+     const structured=await structuredCareerJobs(detail.html,new URL(detail.url),source.name,Date.now(),keywords);
      if(structured.length)return structured;
-     const job=await parseJob(link,source.name,detail);
-     return isDeveloper(job.title,job.description)?[job]:[];
+     const job=await parseJob(link,source.name,detail,keywords);
+     return isDeveloper(job.title,job.description,keywords)?[job]:[];
     }));
-    for(const item of batch)if(item.status==="rejected")detailsFailed++;else jobs.push(...item.value);
+    for(const item of batch)if(item.status==="rejected")detailsFailed+=Number(failed(item.reason));else jobs.push(...item.value);
    }
-   if(!jobs.length)jobs=await inlineJobs(html,url,source.name);
+   if(!jobs.length)jobs=await inlineJobs(html,url,source.name,keywords);
    if(signal.aborted)warning="Не все страницы удалось проверить за один проход.";
   }
   else {
-   const links=vacancyLinks(html,url).slice(0,40);
-   for(let i=0;i<links.length;i+=3){const batch=await Promise.allSettled(links.slice(i,i+3).map(link=>parseJob(link,source.name)));for(const r of batch)if(r.status==="rejected"){detailsFailed++;}else if(isDeveloper(r.value.title,r.value.description))jobs.push(r.value);}
-   if(!jobs.length)jobs=await inlineJobs(html,url,source.name);
+   const links=vacancyLinks(html,url,keywords).slice(0,40);
+   for(let i=0;i<links.length;i+=3){const batch=await Promise.allSettled(links.slice(i,i+3).map(link=>parseJob(link,source.name,undefined,keywords)));for(const r of batch)if(r.status==="rejected"){detailsFailed+=Number(failed(r.reason));}else if(isDeveloper(r.value.title,r.value.description,keywords))jobs.push(r.value);}
+   if(!jobs.length)jobs=await inlineJobs(html,url,source.name,keywords);
   }
   }
   if(!isBoard(source))jobs=jobs.filter(job=>!isBoard(job));
   count=new Set(jobs.map(j=>j.id)).size;added=await saveJobs(owner,jobs,new Date(started).toISOString());
   const error=warning||(detailsFailed?`Не удалось разобрать страниц: ${detailsFailed}`:"");
   const status=error?(count?"partial":"error"):count?"ok":"empty";
-  await put(owner,"source",source.id,{...source,nextPage,lastScan:new Date().toISOString(),lastCount:count,lastAdded:added,status,error,durationMs:Date.now()-started});return {name:source.name,status,count,added,error};
+  await put(owner,"source",source.id,{...source,nextPage,nextKeyword,lastScan:new Date().toISOString(),lastCount:count,lastAdded:added,status,error,durationMs:Date.now()-started});return {name:source.name,status,count,added,error};
  }catch(e){const error=sourceError(e);await put(owner,"source",source.id,{...source,lastScan:new Date().toISOString(),lastCount:null,lastAdded:0,status:"error",error,durationMs:Date.now()-started});return {name:source.name,status:"error",count:0,added:0,error};}
 }
 export async function runCollection(owner:string,trigger="manual",scope:"all"|"companies"|"boards"="all"){
@@ -178,8 +223,24 @@ export async function runCollection(owner:string,trigger="manual",scope:"all"|"c
  if(!lock.meta.changes)return {ok:false,running:true,message:"Поиск уже выполняется. Дождитесь завершения."};
  const results:any[]=[];const run:any={id:runId,trigger,scope,startedAt:now,status:"running",sources:0,added:0,companies:0,results:[]};await put(owner,"search-run","search-run",run);
  try{
-  const sources=selectSources(await rows(owner,"source"),scope);
-  for(let i=0;i<sources.length;i+=2){results.push(...await Promise.all(sources.slice(i,i+2).map((s:any)=>scanSource(owner,s))));run.results=results;run.sources=results.length;run.added=results.reduce((n,r)=>n+r.added,0);await put(owner,"search-run","search-run",run);}
+  const keywords=enabledSearchKeywords(await savedSearchKeywords(owner));
+  run.keywords=keywords??enabledSearchKeywords(defaultSearchKeywords);
+  if(keywords?.length===0){
+   Object.assign(run,{status:"completed",finishedAt:new Date().toISOString(),skipReason:"Все ключевые слова отключены."});
+   await put(owner,"search-run","search-run",run);
+   return {ok:true,run,message:"Поиск пропущен. Включи хотя бы одно ключевое слово в настройках."};
+  }
+  const enabledSources=selectSources(await rows(owner,"source"),scope);
+  const habr=enabledSources.filter((s:any)=>isGeneralHabr(s.url));
+  const retained=habr.filter((s:any)=>habrKeywordIsEnabled(s.url,keywords));
+  const carrier=retained[0]??habr[0];
+  const sources=enabledSources.filter((s:any)=>s.id===carrier?.id||habrKeywordIsEnabled(s.url,keywords));
+  const habrTerms=keywords?extraSearchTerms(retained.map((s:any)=>new URL(s.url).searchParams.get("q")).filter(Boolean),keywords):undefined;
+  const extraRussia=!sources.some((s:any)=>s.url===russianJobsUrl);
+  for(let i=0;i<sources.length;i+=2){
+   const batch=await Promise.all(sources.slice(i,i+2).map((s:any)=>scanSource(owner,s,{keywords,habrTerms:s.id===carrier?.id?habrTerms:undefined,extraRussia})));
+   results.push(...batch);run.results=results;run.sources=results.length;run.added=results.reduce((n,r)=>n+r.added,0);await put(owner,"search-run","search-run",run);
+  }
   const all=groupVacancies(await rows(owner,"job")).filter(job=>job.status!=="hidden"&&job.availability!=="closed");
   const key=(j:any)=>String(j.company).trim().toLowerCase();
   run.companies=new Set(all.map(key)).size;run.totalJobs=all.length;run.companiesWithEmail=new Set(all.filter((j:any)=>j.email).map(key)).size;run.finishedAt=new Date().toISOString();run.status=results.some(r=>r.status==="error"||r.status==="partial")?"partial":"completed";await put(owner,"search-run","search-run",run);

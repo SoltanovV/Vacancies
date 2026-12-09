@@ -3,6 +3,7 @@ import {hash, plain, safeUrl, tags, type Job} from "./jobs";
 import {isBoard} from "./source-selection.mjs";
 import {isDeveloper} from "./source-parsers";
 import {hasClosedNotice} from "./vacancy-closure.mjs";
+import {isDeveloperTitle} from "./search-keywords.mjs";
 
 const careerText = /(?:ваканси[ияй]|карьер[аыуе]|работа (?:у нас|в |с нами)|присоединяй(?:тесь|ся)|в команду|careers?|job openings?|open positions|join (?:us|our team))/i;
 const careerPath = /(?:^|[./_-])(?:careers?|jobs?|rabota|vacanc(?:ies|y)|vakansi[yi]|kar[ie]ra|recruitment|openings|positions)(?:[./_-]|$)/i;
@@ -64,14 +65,16 @@ export function careerLinks(html:string,url:URL) {
   return [...found.values()].sort((a,b)=>a.pathname.split("/").length-b.pathname.split("/").length).slice(0,4);
 }
 
-export function linkedJobs(html:string,page:URL) {
+export function linkedJobs(html:string,page:URL,keywords?:readonly string[]) {
   const links=new Set<string>();
+  const optional=new Set<string>();
   for(const anchor of anchors(html)){
-    if(!isDeveloper(anchor.text))continue;
+    const relevant=isDeveloper(anchor.text,"",keywords);
+    if(!relevant&&!(keywords?.length&&isDeveloperTitle(anchor.text)))continue;
     const url=careerUrl(anchor.url,page.href);
-    if(url&&related(url,page)&&careerKey(url.href)!==careerKey(page.href))links.add(url.href);
+    if(url&&related(url,page)&&careerKey(url.href)!==careerKey(page.href))(relevant?links:optional).add(url.href);
   }
-  return [...links];
+  return [...new Set([...links,...[...optional].slice(0,8)])];
 }
 
 function sitemapLinks(xml:string,root:URL,section:"sitemap"|"url"){
@@ -121,7 +124,7 @@ function postingNodes(value:unknown,depth=0):SchemaNode[] {
   return [node["@graph"],node.mainEntity,node.itemListElement,node.item].flatMap(item=>postingNodes(item,depth+1));
 }
 
-export async function structuredCareerJobs(html:string,page:URL,company:string,now=Date.now()):Promise<Job[]> {
+export async function structuredCareerJobs(html:string,page:URL,company:string,now=Date.now(),keywords?:readonly string[]):Promise<Job[]> {
   const jobs=new Map<string,Job>();
   for(const match of html.matchAll(/<script\b(?=[^>]*\btype\s*=\s*["']application\/ld\+json["'])[^>]*>([\s\S]*?)<\/script\s*>/gi)){
     let data:unknown;
@@ -129,7 +132,7 @@ export async function structuredCareerJobs(html:string,page:URL,company:string,n
     for(const node of postingNodes(data)){
       const title=plain(String(node.title||node.name||"")).slice(0,200);
       const description=plain(String(node.description||"")).slice(0,14000);
-      if(!isDeveloper(title,description)||hasClosedNotice(description,plain)||Date.parse(node.validThrough??"")<=now)continue;
+      if(!isDeveloper(title,description,keywords)||hasClosedNotice(description,plain)||Date.parse(node.validThrough??"")<=now)continue;
       const places=[node.jobLocation].flat();
       const countries=places.map(item=>item?.address?.addressCountry).map(item=>typeof item==="string"?item:item?.name).filter(Boolean);
       if(countries.length&&!countries.some(country=>/^(?:RU|RUS|Russia|Russian Federation|Россия|Российская Федерация)$/i.test(country??"")))continue;
@@ -139,7 +142,7 @@ export async function structuredCareerJobs(html:string,page:URL,company:string,n
       jobs.set(id,{id,title,description,company,url,email:"",source:new URL(url).hostname,status:"new",
         pageKind:url===page.href&&title!==careerTitle(html)?"listing":"detail",
         foundAt:new Date(now).toISOString(),location:places.map(item=>item?.address?.addressLocality).filter(Boolean).join(", ")||"Россия · уточнить условия",
-        salary:"Зарплата не указана",remote:/TELECOMMUTE/i.test(node.jobLocationType??"")||/удал[её]н(?:н|к)/i.test(description),tags:tags(title+" "+description)});
+        salary:"Зарплата не указана",remote:/TELECOMMUTE/i.test(node.jobLocationType??"")||/удал[её]н(?:н|к)/i.test(description),tags:tags(title+" "+description,keywords)});
     }
   }
   return [...jobs.values()];

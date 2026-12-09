@@ -1,6 +1,7 @@
 import { postingUrl } from "./vacancy-records.mjs";
 import {isBoard} from "./source-selection.mjs";
 import { emailPattern, hash, plain, tags, type Job } from "./jobs";
+import {matchingSearchKeywords} from "./search-keywords.mjs";
 
 export const talantoUrl = "https://talanto.work/";
 type Listing = {
@@ -17,12 +18,14 @@ type Detail = Listing & {
 const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 const stack = /[cс]\s*#|c[- ]?sharp|\.\s*net\b|\bdotnet\b|\bblazor\b|\bwpf\b/i;
 const developer = /разработчик|программист|developer|software engineer|backend engineer|full.?stack engineer|team.?lead|техлид|тимлид/i;
-function candidate(item: Listing) {
+function candidate(item: Listing,keywords?:readonly string[],description="") {
   const date = Date.parse(item.published_at || "");
   const title = item.title || "";
   const skills = (item.skills || []).join(" ");
+  const text=title+" "+skills+" "+description;
+  const relevant=keywords===undefined?stack.test(text):matchingSearchKeywords(text,keywords).length>0;
   return uuid.test(item.id) && !item.is_locked && !!item.company?.trim() && !/[•]{2,}/.test(item.company)
-    && date >= Date.now() - 45 * 86400000 && developer.test(title) && stack.test(title + " " + skills)
+    && date >= Date.now() - 45 * 86400000 && developer.test(title) && relevant
     && !/\bQA\b|SDET|тестиров|преподавател|рекрутер/i.test(title);
 }
 async function api<T>(url: URL, signal=AbortSignal.timeout(11000)): Promise<T> {
@@ -30,8 +33,8 @@ async function api<T>(url: URL, signal=AbortSignal.timeout(11000)): Promise<T> {
   if (!response.ok) throw Error("HTTP " + response.status);
   return response.json() as Promise<T>;
 }
-export async function talantoJob(item: Detail): Promise<Job | null> {
-  if (!candidate(item) || !item.is_active || item.closed_at || item.moved_to_id ||
+export async function talantoJob(item: Detail,keywords?:readonly string[]): Promise<Job | null> {
+  if (!candidate(item,keywords,keywords?plain(item.description??""):"") || !item.is_active || item.closed_at || item.moved_to_id ||
       /closed|archiv|expir|removed/i.test([item.lifecycle_state, item.freshness_status].join(" ")) ||
       [item.valid_through,item.expires_at].some(s => s && Date.parse(s) <= Date.now())) return null;
   const codes = (item.job_locations || []).map(loc => loc.country_code);
@@ -60,7 +63,7 @@ export async function talantoJob(item: Detail): Promise<Job | null> {
     : "Зарплата не указана";
   return {id:await hash(identity), url, title:item.title, company:item.company!.trim(), source:"Talanto", originUrl, aggregatorUrl:detailUrl, aggregatorSource:"Talanto",
     location:item.location || "Россия", description:plain(item.description || item.title).slice(0,14000),
-    tags:tags([item.title,...item.skills || []].join(" ")), email:emails.length === 1 ? emails[0] : "", emailCandidates:emails,
+    tags:tags([item.title,...item.skills || [],...(keywords?[plain(item.description??"")]:[])].join(" "),keywords), email:emails.length === 1 ? emails[0] : "", emailCandidates:emails,
     salary, status:"new", remote:item.remote_type === "remote", foundAt:new Date().toISOString()};
 }
 export async function talantoDiscoveryJobs(skill:string,signal:AbortSignal){
@@ -78,27 +81,35 @@ export async function talantoDiscoveryJobs(skill:string,signal:AbortSignal){
   return details.flatMap(result=>result.status==="fulfilled"&&result.value?[result.value]:[]);
 }
 
-export async function searchTalanto() {
+export async function searchTalanto(keywords?:readonly string[]) {
   const candidates = new Set<string>();
   const errors: string[] = [];
-  for (const skill of [".NET","C#","ASP.NET"]) {
+  const skills=keywords??[".NET","C#","ASP.NET"];
+  const limit=keywords?30:100;
+  const query=async (skill:string)=>{
     try {
-      for (let offset=0; ; offset+=100) {
+      for (let offset=0; ; offset+=limit) {
         const url = new URL("/api/jobs/", talantoUrl);
-        url.search = new URLSearchParams({regions:"Russia",skill,limit:"100",offset:String(offset)}).toString();
+        url.search = new URLSearchParams({regions:"Russia",skill,limit:String(limit),offset:String(offset)}).toString();
         const page = await api<{items:Listing[];total:number}>(url);
         if (!Array.isArray(page.items) || !Number.isFinite(page.total)) throw Error("Неизвестный ответ API");
-        for (const item of page.items) if (candidate(item)) candidates.add(item.id);
+        for (const item of page.items) if (candidate(item,keywords)) candidates.add(item.id);
         if (!page.items.length || offset + page.items.length >= page.total || page.items.every(item => Date.parse(item.published_at || "") < Date.now() - 45 * 86400000)) break;
-        if (offset >= 400) { errors.push(skill + " — проверены первые 500 результатов"); break; }
+        if (keywords||offset >= 400) { errors.push(skill + " — проверено " + (offset+page.items.length) + " результатов"); break; }
       }
     } catch (e) { errors.push(skill + " — " + (e as Error).message); }
-  }
-  const ids = [...candidates];
+  };
+  const batchSize=keywords?3:1;
+  for(let i=0;i<skills.length;i+=batchSize)await Promise.all(skills.slice(i,i+batchSize).map(query));
+  const ids = [...candidates].slice(0,keywords?180:candidates.size);
+  if(ids.length<candidates.size)errors.push("За один запуск проверено до "+ids.length+" карточек.");
   const jobs: Job[] = [];
   let failures = 0;
+  const deadline=keywords?AbortSignal.timeout(45000):undefined;
   for (let i=0;i<ids.length;i+=4) {
-    const batch = await Promise.allSettled(ids.slice(i,i+4).map(async id => talantoJob(await api<Detail>(new URL("/api/jobs/"+id,talantoUrl)))));
+    if(deadline?.aborted){errors.push("Часть карточек не проверена за этот проход.");break;}
+    const signal=deadline?AbortSignal.any([deadline,AbortSignal.timeout(11000)]):undefined;
+    const batch = await Promise.allSettled(ids.slice(i,i+4).map(async id => talantoJob(await api<Detail>(new URL("/api/jobs/"+id,talantoUrl),signal),keywords)));
     for (const result of batch) {
       if (result.status === "rejected") failures++;
       else if (result.value) jobs.push(result.value);

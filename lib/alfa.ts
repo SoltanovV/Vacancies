@@ -14,19 +14,19 @@ type Listing = {
   isInternal: boolean; isHidden: boolean; expirationDate?: string; minSalary?: number;
 };
 
-async function toJob(item: Listing): Promise<Job | null> {
+async function toJob(item: Listing,keywords?:readonly string[]): Promise<Job | null> {
   const title = item.name;
   if (!title || !item.slug?.startsWith("/") || item.isInternal !== false || item.isHidden !== false) return null;
   if (item.expirationDate && Date.parse(item.expirationDate) <= Date.now()) return null;
   const content = item.description || item.descriptionText || "";
   const description = plain(content);
-  if (!isDeveloper(title, description)) return null;
+  if (!isDeveloper(title, description,keywords)) return null;
   const url = new URL("/vacancies" + item.slug, origin);
   if (url.origin !== origin || !url.pathname.startsWith("/vacancies/")) return null;
   const emails = hiringEmails(content);
   return {
     id: await hash(url.href), url: url.href, title, company: "Альфа-Банк", source: url.hostname, pageKind:"detail",
-    description: description.slice(0,18000), tags: tags(title + " " + description),
+    description: description.slice(0,18000), tags: tags(title + " " + description,keywords),
     email: emails.length === 1 ? emails[0] : "", emailCandidates: emails,
     salary: item.minSalary && item.minSalary > 0 ? "от " + item.minSalary.toLocaleString("ru-RU") + " ₽" : "Зарплата не указана",
     location: item.slug.startsWith("/moskva/") ? "Москва" : "Россия · уточнить в вакансии",
@@ -34,7 +34,7 @@ async function toJob(item: Listing): Promise<Job | null> {
   };
 }
 
-export async function searchAlfa(raw: string) {
+export async function searchAlfa(raw: string,keywords?:readonly string[]) {
   const api = new URL("/api/vacancies", origin);
   const filters = new URL(raw).searchParams;
   for (const [key,value] of filters) {
@@ -50,7 +50,7 @@ export async function searchAlfa(raw: string) {
     const data = JSON.parse(response.html);
     if (!Array.isArray(data.items) || !Number.isInteger(data.total)) throw Error("Банк изменил формат каталога вакансий.");
     for (const item of data.items) {
-      const job = await toJob(item);
+      const job = await toJob(item,keywords);
       if (job) jobs.push(job);
     }
     offset += data.items.length;

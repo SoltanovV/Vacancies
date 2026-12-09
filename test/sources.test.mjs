@@ -5,6 +5,7 @@ import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {createHash} from "node:crypto";
 import {selectSources} from "../lib/source-selection.mjs";
+import {enabledSearchKeywords,matchingSearchKeywords,validateSearchKeywords} from "../lib/search-keywords.mjs";
 
 process.env.DATA_DIR=mkdtempSync(join(tmpdir(),"otklik-sources-"));
 const {ensureSources,runCollection,saveJobs}=await import("../build/collector.mjs");
@@ -71,4 +72,51 @@ test("reposts cannot replace an official posting with the same stored identity",
   assert.equal(saved.description,direct.description);
   assert.equal(saved.lastSeenAt,"2026-12-09T10:00:00Z");
   assert.equal(saved.aggregatorUrl,"https://talanto.work/jobs/17");
+});
+
+test("keywords distinguish disabled technologies and match literal phrases and aliases",()=>{
+  const entries=validateSearchKeywords([{text:"  C++ ",enabled:true},{text:".NET",enabled:false},{text:" ASP.NET ",enabled:true}]);
+  assert.deepEqual(enabledSearchKeywords(entries),["C++","ASP.NET"]);
+  assert.deepEqual(matchingSearchKeywords("Junior C++ engineer, ASP.NET and .NET 9",enabledSearchKeywords(entries)),["C++","ASP.NET"]);
+  assert.deepEqual(matchingSearchKeywords("Junior C engineer using .NET Core",enabledSearchKeywords(entries)),[]);
+  assert.deepEqual(matchingSearchKeywords("csharp; ASP.NET",["C#",".NET"]),["C#"]);
+  assert.throws(()=>validateSearchKeywords([{text:"C#",enabled:true},{text:"c#",enabled:false}]),/уже есть/);
+});
+
+test("manual and scheduled collection use the owner's enabled keywords; an empty set skips requests",async()=>{
+  const owner="keyword-owner";
+  insert(owner,"system","sources-v6",{initialized:true});
+  insert(owner,"source","talanto",{id:"talanto",name:"Talanto",kind:"board",url:"https://talanto.work/"});
+  insert(owner,"settings","search-keywords",{items:[{text:"PostgreSQL",enabled:true},{text:".NET",enabled:false}]});
+  const update=db.prepare("UPDATE records SET data=? WHERE id=?");
+  const queryTerms=[];
+  const fixtures=[
+    {id:"96db26fe-eeda-4941-b1ba-aadc4fe77a22",title:"Backend developer",skills:["PostgreSQL"]},
+    {id:"c9b6848b-132e-4ab1-b64f-65ad57064fc3",title:".NET разработчик",skills:[".NET"]}
+  ].map(item=>({...item,company:"Пример",published_at:new Date().toISOString(),is_active:true,location:"Россия"}));
+  const originalFetch=globalThis.fetch;
+  globalThis.fetch=async input=>{
+    const url=new URL(input);
+    assert.equal(url.origin,"https://talanto.work");
+    if(url.pathname==="/api/jobs/"){
+      queryTerms.push(url.searchParams.get("skill"));
+      return Response.json({items:fixtures,total:fixtures.length});
+    }
+    return Response.json(fixtures.find(item=>url.pathname.endsWith("/"+item.id)));
+  };
+  try{
+    const manual=await runCollection(owner,"manual","boards");
+    assert.deepEqual(manual.run.keywords,["PostgreSQL"]);
+    assert.equal(manual.run.added,1);
+    assert.deepEqual(db.prepare("SELECT json_extract(data,'$.title') AS title FROM records WHERE kind='job' AND owner=?").all(owner).map(row=>row.title),["Backend developer"]);
+    update.run(JSON.stringify({items:[{text:"PostgreSQL",enabled:false},{text:".NET",enabled:true}]}),owner+":search-keywords");
+    const scheduled=await runCollection(owner,"schedule");
+    assert.deepEqual(scheduled.run.keywords,[".NET"]);
+    assert.equal(scheduled.run.added,1);
+    update.run('{"items":[{"text":".NET","enabled":false}]}',owner+":search-keywords");
+    const skipped=await runCollection(owner,"schedule");
+    assert.equal(skipped.run.sources,0);
+    assert.match(skipped.run.skipReason,/отключены/);
+    assert.deepEqual(queryTerms,["PostgreSQL",".NET"]);
+  }finally{globalThis.fetch=originalFetch;}
 });
