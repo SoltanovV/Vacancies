@@ -231,7 +231,42 @@ a[href]:focus-visible, button:focus-visible, select:focus-visible { outline-offs
 .visit-summary h2 { font-size: 15px; }
 .visit-summary p { color: var(--muted); font-size: 13px; }
 .visit-summary h2 span { display: inline-block; }
-.ranking-controls label { margin-bottom: 0; }
+.vacancy-tools {
+  display: grid;
+  gap: 10px;
+  margin-bottom: 16px;
+  padding: 11px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+}
+.vacancy-filters, .vacancy-filter-options {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  min-width: 0;
+}
+.vacancy-filters { gap: 10px 20px; }
+.vacancy-view-filter {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+.vacancy-tools .pill { font-size: 13px; }
+.vacancy-tools .check-label { min-height: 36px; font-size: 13px; }
+.vacancy-sort-note {
+  margin-inline-start: auto;
+  color: var(--muted);
+  font-size: 13px;
+}
+@media (max-width: 820px) {
+  .vacancy-sort-note { flex-basis: 100%; margin-inline-start: 0; }
+}
 
 @media (max-width: 720px) {
   .app-shell[data-section="jobs"] .onboarding { align-items: flex-start; }

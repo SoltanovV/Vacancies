@@ -98,14 +98,13 @@ select {
 }
 select:disabled { cursor: default; }
 select option { color: var(--ink); background: var(--surface); }
-.ranking-controls select {
-  width: 12.5rem;
+.vacancy-view-filter select {
+  width: 11.5rem;
   min-height: 36px;
   max-width: 100%;
   margin: 0;
   padding: 6px 10px;
 }
-.ranking-controls label { max-width: 100%; }
 
 @supports (appearance: base-select) and selector(select::picker(select)) {
   select, select::picker(select) { appearance: base-select; }
