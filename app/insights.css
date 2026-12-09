@@ -89,6 +89,17 @@
 .keyword-add label { grid-column: 1 / -1; margin: 0; color: var(--muted); font-size: 13px; }
 .keyword-add input { padding: 8px 11px; font-size: 14px; }
 .keyword-add .secondary { margin: 0; }
+.keyword-suggestions { margin-top: 15px; }
+.keyword-suggestions-heading { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 4px; margin-bottom: 6px; }
+.keyword-suggestions h4 { margin: 0; font-size: 13px; }
+.keyword-suggestions-heading .text-button { font-size: 12px; }
+.keyword-suggestion-list { display: flex; flex-wrap: wrap; gap: 6px; list-style: none; margin: 0; padding: 0; }
+.keyword-suggestion-list li { min-width: 0; max-width: 100%; }
+.keyword-suggestion.secondary { max-width: 100%; text-align: left; }
+.keyword-suggestion > span:first-of-type { overflow-wrap: anywhere; min-width: 0; }
+.keyword-suggestion-count { padding: 0 5px; background: var(--surface-soft); border-radius: 4px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.keyword-suggestions .muted, .keyword-suggestion-status { margin: 7px 0 0; font-size: 12px; overflow-wrap: anywhere; }
+.keyword-suggestion-status { color: var(--accent); }
 .keyword-editor ul { display: grid; gap: 6px; list-style: none; margin: 13px 0; padding: 0; }
 .keyword-editor li { display: grid; grid-template-columns: minmax(0, 1fr) 101px auto; align-items: center; gap: 8px; }
 .keyword-editor li input:not([type="checkbox"]) { min-height: 36px; padding: 7px 9px; font-size: 13px; }

@@ -1,13 +1,16 @@
-import {useEffect,useState} from "react";
+import {useEffect,useMemo,useState} from "react";
 import {Plus,X} from "lucide-react";
 import {isBoard} from "../lib/source-selection.mjs";
-import {defaultSearchKeywords,maxSearchKeywordLength,maxSearchKeywords,validateSearchKeywords} from "../lib/search-keywords.mjs";
+import {defaultSearchKeywords,maxSearchKeywordLength,maxSearchKeywords,searchKeywordKey,validateSearchKeywords} from "../lib/search-keywords.mjs";
+import {vacancyKeywordSuggestions} from "../lib/vacancy-keywords.mjs";
+import type {Job} from "../lib/jobs";
 
 type Keyword={text:string;enabled:boolean};
 type Source={name:string;url:string;kind?:string;enabled?:boolean};
 type SearchKeywordSettingsProps={
   settings?:Keyword[];
   sources:Source[];
+  jobs:Job[];
   lastRun?:{keywords?:string[];skipReason?:string};
   autoSearch:boolean;
   disabled:boolean;
@@ -16,15 +19,21 @@ type SearchKeywordSettingsProps={
   onSchedule:()=>void;
 };
 
-export default function SearchKeywordSettings({settings=defaultSearchKeywords,sources,lastRun,autoSearch,disabled,onSave,onSources,onSchedule}:SearchKeywordSettingsProps){
+export default function SearchKeywordSettings({settings=defaultSearchKeywords,sources,jobs,lastRun,autoSearch,disabled,onSave,onSources,onSchedule}:SearchKeywordSettingsProps){
   const [draft,setDraft]=useState(settings);
   const [newWord,setNewWord]=useState("");
   const [error,setError]=useState("");
+  const [expandedSuggestions,setExpandedSuggestions]=useState(false);
+  const [suggestionStatus,setSuggestionStatus]=useState("");
   useEffect(()=>setDraft(settings),[settings]);
   const enabled=settings.filter(item=>item.enabled);
   const active=sources.filter(source=>source.enabled!==false);
   const boards=active.filter(isBoard);
   const changed=JSON.stringify(draft)!==JSON.stringify(settings);
+  const suggestions=useMemo(()=>vacancyKeywordSuggestions(jobs),[jobs]);
+  const draftByKey=new Map(draft.map((item,index)=>[searchKeywordKey(item.text),{item,index}]));
+  const available=suggestions.filter(({text})=>!draftByKey.get(searchKeywordKey(text))?.item.enabled);
+  const visibleSuggestions=expandedSuggestions?available:available.slice(0,8);
 
   function add(){
     try {
@@ -32,19 +41,29 @@ export default function SearchKeywordSettings({settings=defaultSearchKeywords,so
       setDraft(next);
       setNewWord("");
       setError("");
+      setSuggestionStatus("");
     }catch(error){setError((error as Error).message);}
   }
 
   function update(index:number,change:Partial<Keyword>){
     setDraft(current=>current.map((item,itemIndex)=>itemIndex===index?{...item,...change}:item));
     setError("");
+    setSuggestionStatus("");
+  }
+
+  function chooseSuggestion(text:string){
+    const existing=draftByKey.get(searchKeywordKey(text));
+    if(existing)update(existing.index,{enabled:true});
+    else setDraft(current=>[...current,{text,enabled:true}]);
+    setError("");
+    setSuggestionStatus("Ключевое слово «"+text+"» "+(existing?"включено":"добавлено")+". Сохрани слова, чтобы применить изменения.");
   }
 
   async function save(){
     try{
       const items=validateSearchKeywords(draft);
       setError("");
-      if(await onSave(items))setDraft(items);
+      if(await onSave(items)){setDraft(items);setSuggestionStatus("");}
     }catch(error){setError((error as Error).message);}
   }
 
@@ -60,6 +79,27 @@ export default function SearchKeywordSettings({settings=defaultSearchKeywords,so
             onChange={event=>setNewWord(event.target.value)} placeholder="Например, SQL" disabled={disabled}/>
           <button type="submit" className="secondary" disabled={disabled||!newWord.trim()||draft.length>=maxSearchKeywords}><Plus size={16}/>Добавить</button>
         </form>
+        <section className="keyword-suggestions" aria-labelledby="keyword-suggestions-heading">
+          <div className="keyword-suggestions-heading">
+            <h4 id="keyword-suggestions-heading">Из вакансий</h4>
+            {available.length>8&&<button type="button" className="text-button" aria-expanded={expandedSuggestions} aria-controls="keyword-suggestion-list"
+              onClick={()=>setExpandedSuggestions(current=>!current)}>{expandedSuggestions?"Свернуть":"Показать все"}</button>}
+          </div>
+          {visibleSuggestions.length>0?<ul className="keyword-suggestion-list" id="keyword-suggestion-list">
+            {visibleSuggestions.map(({text,count})=>{
+              const existing=draftByKey.get(searchKeywordKey(text));
+              const action=existing?"Включить":"Добавить";
+              return <li key={searchKeywordKey(text)}>
+                <button type="button" className="secondary small keyword-suggestion"
+                  aria-label={action+" "+text+", вакансий: "+count}
+                  disabled={disabled||(!existing&&draft.length>=maxSearchKeywords)} onClick={()=>chooseSuggestion(text)}>
+                  <Plus size={14} aria-hidden="true"/><span>{text}</span><span className="keyword-suggestion-count" aria-hidden="true">{count}</span>
+                </button>
+              </li>;
+            })}
+          </ul>:<p className="muted">{suggestions.length?"Все найденные технологии уже включены.":"Подсказки появятся, когда найдутся вакансии с технологиями."}</p>}
+          {suggestionStatus&&<p className="keyword-suggestion-status" role="status">{suggestionStatus}</p>}
+        </section>
         <form className="keyword-editor" onSubmit={event=>{event.preventDefault();void save();}}>
           {draft.length>0?<ul>
             {draft.map((item,index)=><li key={index}>
@@ -71,13 +111,13 @@ export default function SearchKeywordSettings({settings=defaultSearchKeywords,so
                 <span>{item.enabled?"Включено":"Отключено"}</span>
               </label>
               <button type="button" className="icon-button keyword-remove" aria-label={"Удалить "+item.text} disabled={disabled}
-                onClick={()=>{setDraft(current=>current.filter((_,itemIndex)=>index!==itemIndex));setError("");}}><X size={17}/></button>
+                onClick={()=>{setDraft(current=>current.filter((_,itemIndex)=>index!==itemIndex));setError("");setSuggestionStatus("");}}><X size={17}/></button>
             </li>)}
           </ul>:<p className="muted">Список пуст.</p>}
           {error&&<p className="keyword-error" role="alert">{error}</p>}
           <div className="keyword-controls">
             <button type="submit" className="primary" disabled={disabled||!changed}>Сохранить слова</button>
-            {changed&&<button type="button" className="text-button" disabled={disabled} onClick={()=>{setDraft(settings);setError("");}}>Отменить правки</button>}
+            {changed&&<button type="button" className="text-button" disabled={disabled} onClick={()=>{setDraft(settings);setError("");setSuggestionStatus("");}}>Отменить правки</button>}
           </div>
         </form>
       </div>

@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {extractSkills,matchJob,compareJobs} from "../lib/job-match.mjs";
+import {vacancyKeywordSuggestions} from "../lib/vacancy-keywords.mjs";
 
 test("scores count distinct recognized requirements and use views to break ties",()=>{
   const resume=extractSkills("С# / .NET Core. Postgres.");
@@ -15,4 +16,16 @@ test("scores count distinct recognized requirements and use views to break ties"
   const scores=new Map(items.map(job=>[job.id,matchJob(job,resume)]));
   const viewed=new Set(["high"]);
   assert.deepEqual(items.sort((a,b)=>compareJobs(a,b,scores,viewed)).map(job=>job.id),["tie","high","lower","unknown"]);
+});
+
+test("keyword suggestions count each vacancy once and keep searchable spellings",()=>{
+  const found=vacancyKeywordSuggestions([
+    {title:"Разработчик C#",description:"Docker, Docker и Postgres / PostgreSQL",tags:["docker","Dapper"]},
+    {title:"Backend developer",description:"DOCKER и Postgres",tags:["TeamCity"]},
+    {title:"В архиве",description:"Linux и Docker",availability:"closed"},
+    {title:"Скрыта",description:"Redis и Postgres",status:"hidden"}
+  ]);
+  const counts=Object.fromEntries(found.map(({text,count})=>[text,count]));
+  assert.deepEqual(counts,{Docker:2,Postgres:2,"C#":1,Dapper:1,PostgreSQL:1,TeamCity:1});
+  assert.equal(found[0].text,"Docker");
 });
