@@ -3,7 +3,7 @@ import {groupVacancies} from "../lib/vacancy-records.mjs";
 
 const visitGap = 30 * 60 * 1000;
 
-export function visitFeed(owner, now = Date.now(), {background = false} = {}) {
+export function visitFeed(owner, now = Date.now()) {
   db.exec("BEGIN IMMEDIATE");
   try {
     const key = owner + ":feed-visit";
@@ -13,11 +13,10 @@ export function visitFeed(owner, now = Date.now(), {background = false} = {}) {
     const snapshot = jobs.map(job => job.id);
     const cards = groupVacancies(jobs);
     let baseline = previous?.baseline ?? snapshot;
-    if (previous && !background && now - previous.lastVisit >= visitGap) baseline = previous.snapshot;
+    if (previous && now - previous.lastVisit >= visitGap) baseline = previous.snapshot;
     const known = new Set(baseline);
     const freshIds = cards.filter(job => job.status !== "hidden" && job.availability !== "closed" && job.memberIds.every(id=>!known.has(id))).map(job => job.id);
-    const lastVisit = background && previous ? previous.lastVisit : now;
-    const state = JSON.stringify({baseline, snapshot, lastVisit});
+    const state = JSON.stringify({baseline, snapshot, lastVisit: now});
     db.prepare("INSERT INTO records(id,owner,kind,data) VALUES(?,?,'feed-visit',?) ON CONFLICT(id) DO UPDATE SET data=excluded.data WHERE records.owner=excluded.owner").run(key, owner, state);
     db.exec("COMMIT");
     return {jobs:cards, freshIds, firstVisit: !previous};
