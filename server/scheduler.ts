@@ -2,6 +2,7 @@ import {db} from "./storage.mjs";
 import {get,put} from "../lib/store";
 import {dueSlot,defaultSchedule} from "../lib/schedule";
 import {runCollection} from "../lib/collector";
+import {checkSavedVacancies} from "../lib/vacancy-availability";
 
 let checking=false;
 export async function tick(now=new Date()){
@@ -13,6 +14,7 @@ export async function tick(now=new Date()){
         const owner=String(id);
         await put(owner,"system","scheduler-service",{connected:true,lastHeartbeat:now.toISOString()});
         const config={...defaultSchedule,...await get(owner,"search-schedule")};
+        if(config.enabled)await checkSavedVacancies(owner,now.getTime());
         const slot=dueSlot(config,now);
         if(!slot)continue;
         const result=await runCollection(owner,"schedule");

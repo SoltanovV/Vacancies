@@ -1,5 +1,8 @@
+import {isBoard} from "./source-selection.mjs";
+import {postingUrl} from "./vacancy-records.mjs";
+import {hasClosedNotice} from "./vacancy-closure.mjs";
 import { fetchPublicPage } from "../server/public-page";
-export type Job = {id:string;title:string;company:string;url:string;location:string;salary:string;tags:string[];email:string;description:string;source:string;status:string;foundAt:string;remote:boolean;emailCandidates?:string[];lastSeenAt?:string};
+export type Job = {id:string;title:string;company:string;url:string;location:string;salary:string;tags:string[];email:string;description:string;source:string;status:string;foundAt:string;remote:boolean;emailCandidates?:string[];lastSeenAt?:string;checkedAt?:string;availability?:"open"|"closed"|"unverified";pageKind?:"detail"|"listing";originUrl?:string;referenceUrl?:string;aggregatorUrl?:string;aggregatorSource?:string;memberIds?:string[];verificationId?:string;alternateLinks?:{url:string;source:string}[]};
 export const emailPattern = /[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?)+/g;
 export const dotnet = /[cс]\s*#|csharp|c-sharp|\.net\b|dotnet|asp\.net/i;
 export function hiringEmails(html:string){const text=plain(html);const all=[...new Set((text+" "+[...html.matchAll(/href=["']mailto:([^"'?]+)/gi)].map(x=>x[1]).join(" ")).match(emailPattern)||[])];return all.filter(email=>{if(/privacy|support|press|info@|sales|legal|security|example|sentry|noreply|no-reply/i.test(email))return false;if(/^(?:hr|jobs?|careers?|resume|recruit|talent|cv)(?:[._+-]|@)/i.test(email))return true;let index=text.indexOf(email);while(index>=0){if(/резюме|отдел кадров|отклик|recruit|send.{0,30}cv/i.test(text.slice(Math.max(0,index-160),index+email.length+80)))return true;index=text.indexOf(email,index+email.length);}return false;});}
@@ -45,10 +48,20 @@ export async function publicHtml(raw:string){
 }
 export async function parseJob(raw:string,company:string):Promise<Job>{
  const {html,url}=await publicHtml(raw);
- if(/(?:архив|закрыта)\s*<\/title>/i.test(html)||/набор (?:по вакансии )?закрыт/i.test(plain(html.match(/<h[12]\b[^>]*>[\s\S]*?<\/h[12]>/ig)?.join(" ")||"")))throw Error("Работодатель закрыл набор на эту вакансию.");
+ if(hasClosedNotice(html,plain))throw Error("Работодатель закрыл набор на эту вакансию.");
  const heading=plain(html.match(/<h1\b[^>]*>([\s\S]*?)<\/h1>/i)?.[1]||html.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1]||"Вакансия C# / .NET");
  const main=html.match(/<main\b[^>]*>([\s\S]*?)<\/main>/i)?.[1]||html.slice(Math.max(0,html.search(/<h1\b/i)));const description=plain(main).slice(0,18000);
  if(!dotnet.test(heading+" "+description))throw Error("На странице не найдена вакансия C#/.NET.");
  const emails=hiringEmails(main);
- return {id:await hash(url),title:heading.slice(0,200),company:company||new URL(url).hostname,url,description,email:emails.length===1?emails[0].toLowerCase():"",emailCandidates:emails,location:"Россия · уточнить в вакансии",salary:"Зарплата не указана",tags:tags(description),source:new URL(url).hostname,status:"new",foundAt:new Date().toISOString(),remote:/удал[её]н|remote/i.test(description)};
+ const references=new Set<string>();
+ if(!isBoard({url})){
+  for(const anchor of main.matchAll(/<a\b[^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi)){
+   if(!/^(?:откликнуться|подать заявку)(?: на (?:hh\.ru|хабр карьере))?$/i.test(plain(anchor[2])))continue;
+   try {
+    const link=postingUrl(new URL(anchor[1].replace(/&amp;/g,"&"),url).href);
+    if(link&&isBoard({url:link}))references.add(link);
+   }catch{}
+  }
+ }
+ return {id:await hash(url),title:heading.slice(0,200),company:company||new URL(url).hostname,url,description,email:emails.length===1?emails[0].toLowerCase():"",emailCandidates:emails,location:"Россия · уточнить в вакансии",salary:"Зарплата не указана",tags:tags(description),source:new URL(url).hostname,pageKind:"detail",referenceUrl:references.size===1?[...references][0]:undefined,availability:"open",status:"new",foundAt:new Date().toISOString(),remote:/удал[её]н|remote/i.test(description)};
 }

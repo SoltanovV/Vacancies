@@ -29,6 +29,6 @@ export async function inlineJobs(html:string,url:string,company:string){
   const host=new URL(url).hostname.replace(/^www\./,"");const scoped=[...new Set(description.match(emailPattern)||[])];const candidates=scoped.length?scoped:emails.filter(e=>e.toLowerCase().split("@")[1]===host||e.toLowerCase().split("@")[1].endsWith("."+host));
   const key=await hash(url.split("#")[0]+"::"+title.toLowerCase()+"::"+region);
   const location=region?"Россия · "+region.replace(/^Вакансии в\s*/i,""):"Россия · уточнить в вакансии";
-  out.push({id:key,title,company,url:url.split("#")[0],location,salary:"Зарплата не указана",tags:tags(title+" "+description),email:candidates.length===1?candidates[0].toLowerCase():"",emailCandidates:candidates,description,source:new URL(url).hostname,status:"new",foundAt:new Date().toISOString(),remote:/удал[её]н/i.test(description)} as Job);
+  out.push({id:key,title,company,pageKind:"listing",url:url.split("#")[0],location,salary:"Зарплата не указана",tags:tags(title+" "+description),email:candidates.length===1?candidates[0].toLowerCase():"",emailCandidates:candidates,description,source:new URL(url).hostname,status:"new",foundAt:new Date().toISOString(),remote:/удал[её]н/i.test(description)} as Job);
  }return out;
 }

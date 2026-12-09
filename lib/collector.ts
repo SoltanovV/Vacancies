@@ -1,3 +1,4 @@
+import {groupVacancies,isBoardJob} from "./vacancy-records.mjs";
 import { isAlfaCatalog, searchAlfa } from "./alfa";
 import { hash, Job, parseJob, plain, publicHtml, safeUrl, tags, vacancyLinks, dotnet, emailPattern } from "./jobs";
 import { isDeveloper, inlineJobs } from "./source-parsers";
@@ -79,22 +80,36 @@ export async function ensureSources(owner:string) {
  changes.push(insert.bind(owner+":sources-v6",owner,"system",'{"initialized":true}'));
  await runtime.DB.batch(changes);
 }
-async function saveJobs(owner:string,jobs:Job[]){
- const now=new Date().toISOString();
- const unique=[...new Map(jobs.map(j=>[j.id,j])).values()];
- let added=0;
+export async function saveJobs(owner:string,jobs:Job[],observedAt=new Date().toISOString()){
+ const unique=[...new Map(jobs.map(job=>[job.id,job])).values()];
+ const inserted=new Set<string>();
  const insert=runtime.DB.prepare("INSERT INTO records (id,owner,kind,data) VALUES (?,?,'job',?) ON CONFLICT(id) DO NOTHING");
- const refresh=runtime.DB.prepare("UPDATE records SET data=json_set(data,'$.description',?,'$.source',?,'$.lastSeenAt',?,'$.tags',json(?)) WHERE id=? AND owner=? AND kind='job'");
- for(let i=0;i<unique.length;i+=20){
-  const statements=[];
-  for(const j of unique.slice(i,i+20)){
-   const id=owner+":"+j.id;
-   statements.push(insert.bind(id,owner,JSON.stringify({...j,lastSeenAt:now})),refresh.bind(j.description,j.source,now,JSON.stringify(j.tags),id,owner));
+ const existing=runtime.DB.prepare("SELECT data FROM records WHERE id=? AND owner=? AND kind='job'");
+ const refresh=runtime.DB.prepare("UPDATE records SET data=json_patch(data,json(?)) WHERE id=? AND owner=? AND kind='job'");
+ for(const job of unique){
+  const key=owner+":"+job.id;
+  const stamp={lastSeenAt:observedAt,checkedAt:observedAt,availability:"open"};
+  if(insert.bind(key,owner,JSON.stringify({...job,...stamp})).run().meta.changes){
+   inserted.add(job.id);
+   continue;
   }
-  const updates=await runtime.DB.batch(statements);
-  for(let n=0;n<updates.length;n+=2)added+=updates[n].meta.changes;
+  const row=existing.bind(key,owner).first();
+  if(!row)continue;
+  const old=JSON.parse(row.data) as Job;
+  const links={
+   ...(job.originUrl?{originUrl:job.originUrl}:{}),
+   ...(job.referenceUrl?{referenceUrl:job.referenceUrl}:{}),
+   ...(job.aggregatorUrl?{aggregatorUrl:job.aggregatorUrl,aggregatorSource:job.aggregatorSource||job.source}:{})
+  };
+  if((old.checkedAt??"")>observedAt || (isBoardJob(job)&&!isBoardJob(old))){
+   if(Object.keys(links).length)refresh.bind(JSON.stringify(links),key,owner).run();
+   continue;
+  }
+  refresh.bind(JSON.stringify({...links,...stamp,description:job.description,source:job.source,tags:job.tags,
+   ...(job.pageKind?{pageKind:job.pageKind}:{})}),key,owner).run();
  }
- return added;
+ if(!inserted.size)return 0;
+ return groupVacancies(await rows(owner,"job")).filter(group=>group.memberIds.every(id=>inserted.has(id))).length;
 }
 function sourceError(cause:unknown){
  const error=cause as Error & {code?:string};
@@ -125,7 +140,7 @@ export async function scanSource(owner:string,source:any){
   }
   }
   if(!isBoard(source))jobs=jobs.filter(job=>!isBoard(job));
-  count=new Set(jobs.map(j=>j.id)).size;added=await saveJobs(owner,jobs);
+  count=new Set(jobs.map(j=>j.id)).size;added=await saveJobs(owner,jobs,new Date(started).toISOString());
   const error=warning||(detailsFailed?`Не удалось разобрать страниц: ${detailsFailed}`:"");
   const status=error?(count?"partial":"error"):count?"ok":"empty";
   await put(owner,"source",source.id,{...source,nextPage,lastScan:new Date().toISOString(),lastCount:count,lastAdded:added,status,error,durationMs:Date.now()-started});return {name:source.name,status,count,added,error};
@@ -139,7 +154,7 @@ export async function runCollection(owner:string,trigger="manual",scope:"all"|"c
  try{
   const sources=selectSources(await rows(owner,"source"),scope);
   for(let i=0;i<sources.length;i+=2){results.push(...await Promise.all(sources.slice(i,i+2).map((s:any)=>scanSource(owner,s))));run.results=results;run.sources=results.length;run.added=results.reduce((n,r)=>n+r.added,0);await put(owner,"search-run","search-run",run);}
-  const all=(await runtime.DB.prepare("SELECT json_extract(data,'$.company') AS company, json_extract(data,'$.email') AS email FROM records WHERE owner=? AND kind='job'").bind(owner).all()).results;
+  const all=groupVacancies(await rows(owner,"job")).filter(job=>job.status!=="hidden"&&job.availability!=="closed");
   const key=(j:any)=>String(j.company).trim().toLowerCase();
   run.companies=new Set(all.map(key)).size;run.totalJobs=all.length;run.companiesWithEmail=new Set(all.filter((j:any)=>j.email).map(key)).size;run.finishedAt=new Date().toISOString();run.status=results.some(r=>r.status==="error"||r.status==="partial")?"partial":"completed";await put(owner,"search-run","search-run",run);
   return {ok:true,run,message:`Проверено источников: ${results.length}. Новых вакансий: ${run.added}. Компаний в списке: ${run.companies}.`+(run.status==="partial"?" Есть недоступные страницы — подробности в разделе «Сайты компаний».":"")};

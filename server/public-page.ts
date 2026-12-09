@@ -21,7 +21,7 @@ export async function fetchPublicPage(url:URL,contentType:"text/html"|"applicati
       const status=response.statusCode||500;
       if(status>=300&&status<400){response.destroy();return resolve({status,location:response.headers.location,html:""});}
       if(status!==200||!response.headers["content-type"]?.includes(contentType)){
-        response.destroy();return reject(Error("Страница недоступна (HTTP "+status+")."));
+        response.destroy();return reject(Object.assign(Error("Страница недоступна (HTTP "+status+")."),{httpStatus:status,pageUrl:url.href}));
       }
       const chunks:Buffer[]=[];
       let size=0;

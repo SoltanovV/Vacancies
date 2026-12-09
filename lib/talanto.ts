@@ -1,3 +1,5 @@
+import { postingUrl } from "./vacancy-records.mjs";
+import {isBoard} from "./source-selection.mjs";
 import { emailPattern, hash, plain, tags, type Job } from "./jobs";
 
 export const talantoUrl = "https://talanto.work/";
@@ -37,7 +39,7 @@ export async function talantoJob(item: Detail): Promise<Job | null> {
   if (!codes.includes("RU") && !countries.some(c => /^(?:RU|Russia|Россия)$/i.test(c)) &&
       !/(?:россия|москва|санкт-петербург|\bRussia\b|(?:^|\s)РФ(?:\s|$))/i.test(item.location || "")) return null;
   const detailUrl = new URL("/jobs/" + item.id, talantoUrl).href;
-  let url = detailUrl, identity = detailUrl;
+  let url = detailUrl, identity = detailUrl, originUrl: string|undefined;
   if (item.url) {
     try {
       const source = new URL(item.url);
@@ -47,6 +49,8 @@ export async function talantoJob(item: Detail): Promise<Job | null> {
         url = identity = source.origin + source.pathname;
       } else if (["t.me","telegram.me"].includes(source.hostname) && /^\/[\w]+\/\d+$/.test(source.pathname)) {
         identity = "https://t.me" + source.pathname;
+      } else if(!isBoard({url:source.href})) {
+        originUrl=postingUrl(source.href)??undefined;
       }
     } catch { /* The public listing remains the canonical fallback. */ }
   }
@@ -54,7 +58,7 @@ export async function talantoJob(item: Detail): Promise<Job | null> {
   const salary = item.salary_is_from_source && [item.salary_min,item.salary_max].some(n => n && n > 0)
     ? [item.salary_min && "от " + item.salary_min, item.salary_max && "до " + item.salary_max, item.salary_currency, item.salary_unit].filter(Boolean).join(" ")
     : "Зарплата не указана";
-  return {id:await hash(identity), url, title:item.title, company:item.company!.trim(), source:"Talanto",
+  return {id:await hash(identity), url, title:item.title, company:item.company!.trim(), source:"Talanto", originUrl, aggregatorUrl:detailUrl, aggregatorSource:"Talanto",
     location:item.location || "Россия", description:plain(item.description || item.title).slice(0,14000),
     tags:tags([item.title,...item.skills || []].join(" ")), email:emails.length === 1 ? emails[0] : "", emailCandidates:emails,
     salary, status:"new", remote:item.remote_type === "remote", foundAt:new Date().toISOString()};

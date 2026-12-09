@@ -1,3 +1,5 @@
+import {groupVacancies} from "../../../lib/vacancy-records.mjs";
+import {checkOwnerVacancy} from "../../../lib/vacancy-availability";
 import {getViewedJobs, markJobViewed, visitFeed} from "../../../server/feed.mjs";
 import {resumeMatch} from "../../../server/resume-match.mjs";
 import {matchJob} from "../../../lib/job-match.mjs";
@@ -5,7 +7,7 @@ import {connected,refreshToken} from "../../../server/gmail.mjs";
 import { runtime as env } from "../../../server/storage.mjs";
 
 import { dotnet, hash, Job, parseJob, plain, publicHtml, safeUrl, tags, vacancyLinks } from "../../../lib/jobs";
-import { ensureSources, runCollection, scanSource } from "../../../lib/collector";
+import { ensureSources, runCollection, saveJobs, scanSource } from "../../../lib/collector";
 import { defaultSchedule, validateSchedule } from "../../../lib/schedule";
 const E=env as any;
 export const dynamic="force-dynamic";
@@ -13,7 +15,7 @@ const json=(data:any,status=200)=>Response.json(data,{status,headers:{"Cache-Con
 async function put(owner:string,kind:string,id:string,data:any){await E.DB.prepare("INSERT INTO records (id,owner,kind,data) VALUES (?,?,?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data WHERE records.owner=excluded.owner").bind(owner+":"+id,owner,kind,JSON.stringify(data)).run();}
 async function rows(owner:string,kind:string){return (await E.DB.prepare("SELECT data FROM records WHERE owner=? AND kind=?").bind(owner,kind).all()).results.map((r:any)=>JSON.parse(r.data));}
 async function get(owner:string,id:string){const r=await E.DB.prepare("SELECT data FROM records WHERE id=? AND owner=?").bind(owner+":"+id,owner).first();return r?JSON.parse(r.data):null;}
-export async function GET(u:{userId:string}){if(!u)return json({error:"Войдите в личный кабинет."},401);try{await ensureSources(u.userId);return json({schedule:{...defaultSchedule,...await get(u.userId,"search-schedule")},searchRun:await get(u.userId,"search-run"),scheduler:await get(u.userId,"scheduler-service"),profile:await get(u.userId,"profile")||{},jobs:await rows(u.userId,"job"),sources:await rows(u.userId,"source"),applications:(await E.DB.prepare("SELECT * FROM applications WHERE owner=? ORDER BY created_at DESC").bind(u.userId).all()).results,gmailReady:connected(u.userId)});}catch{return json({error:"Не удалось загрузить данные. Попробуйте обновить страницу."},503);}}
+export async function GET(u:{userId:string}){if(!u)return json({error:"Войдите в личный кабинет."},401);try{await ensureSources(u.userId);return json({schedule:{...defaultSchedule,...await get(u.userId,"search-schedule")},searchRun:await get(u.userId,"search-run"),scheduler:await get(u.userId,"scheduler-service"),profile:await get(u.userId,"profile")||{},jobs:groupVacancies(await rows(u.userId,"job")),sources:await rows(u.userId,"source"),applications:(await E.DB.prepare("SELECT * FROM applications WHERE owner=? ORDER BY created_at DESC").bind(u.userId).all()).results,gmailReady:connected(u.userId)});}catch{return json({error:"Не удалось загрузить данные. Попробуйте обновить страницу."},503);}}
 export async function POST(request:Request,u:{userId:string}){
  if(!u)return json({error:"Войдите в личный кабинет."},401);
  if(request.headers.get("origin")!==new URL(request.url).origin)return json({error:"Недопустимый источник запроса."},403);
@@ -26,6 +28,11 @@ export async function POST(request:Request,u:{userId:string}){
    await put(u.userId,"profile","profile",{...p,resumeKey:key,resumeName:file.name.replace(/[\r\n"\\]/g,"_").slice(0,120)});if(old)await E.BUCKET.delete(old);return json({ok:true});
   }
   const b=await request.json() as any;
+  if(b.action==="exportJobs"){
+   const owner=u.userId;
+   return json({jobs:await rows(owner,"job"),sources:await rows(owner,"source"),
+    applications:(await E.DB.prepare("SELECT * FROM applications WHERE owner=? ORDER BY created_at DESC").bind(owner).all()).results});
+  }
   if(b.action==="visitFeed"){
    const owner=u.userId;
    const ranking=await resumeMatch(owner,await get(owner,"profile"));
@@ -33,7 +40,13 @@ export async function POST(request:Request,u:{userId:string}){
    const scores=ranking.state==="ready"
     ? feed.jobs.map(job=>[job.id,matchJob(job,ranking.skills)])
     : [];
-   return json({...feed,viewedIds:getViewedJobs(owner),scores,matchState:ranking.state});
+   const viewed=new Set(getViewedJobs(owner));
+   const viewedIds=feed.jobs.filter(job=>job.memberIds.some(id=>viewed.has(id))).map(job=>job.id);
+   return json({...feed,viewedIds,scores,matchState:ranking.state});
+  }
+  if(b.action==="checkVacancy"){
+   const state=await checkOwnerVacancy(u.userId,String(b.id));
+   return json({ok:true,message:state==="closed"?"Набор закрыт. Вакансия в архиве.":state==="open"?"Вакансия открыта.":"Не удалось подтвердить статус вакансии."});
   }
   if(b.action==="viewJob"){
    if(typeof b.id!=="string"||!markJobViewed(u.userId,b.id))return json({error:"Вакансия не найдена."},404);
@@ -46,7 +59,7 @@ export async function POST(request:Request,u:{userId:string}){
    await ensureSources(u.userId);const url=safeUrl(String(b.url)).href,id="source-"+await hash(url);if(await get(u.userId,id))return json({ok:true,message:"Этот источник уже в списке."});if((await rows(u.userId,"source")).length>=200)throw Error("Можно добавить до 200 источников.");await put(u.userId,"source",id,{id,url,name:String(b.name||new URL(url).hostname).slice(0,120),lastScan:null});return json({ok:true});
   }
   if(b.action==="deleteSource"){await E.DB.prepare("DELETE FROM records WHERE id=? AND owner=? AND kind='source'").bind(u.userId+":"+b.id,u.userId).run();return json({ok:true});}
-  if(b.action==="import"){const j=await parseJob(String(b.url),String(b.company||""));if(!await get(u.userId,j.id))await put(u.userId,"job",j.id,j);return json({ok:true,message:j.email?"Вакансия добавлена. Проверьте адрес получателя перед отправкой.":"Вакансия добавлена. Адрес для отклика не найден — укажите его из вакансии."});}
+  if(b.action==="import"){const j=await parseJob(String(b.url),String(b.company||""));await saveJobs(u.userId,[j]);return json({ok:true,message:j.email?"Вакансия добавлена. Проверьте адрес получателя перед отправкой.":"Вакансия добавлена. Адрес для отклика не найден — укажите его из вакансии."});}
   if(b.action==="scan"){const source=await get(u.userId,String(b.id));if(!source?.url)throw Error("Источник не найден.");const result=await scanSource(u.userId,source);return json({ok:true,result,message:`${result.name}: найдено ${result.count}, новых ${result.added}. ${result.error}`});}
   if(b.action==="searchCompanies")return json(await runCollection(u.userId,"manual","companies"));
   if(b.action==="searchBoards")return json(await runCollection(u.userId,"manual","boards"));
@@ -63,20 +76,30 @@ export async function POST(request:Request,u:{userId:string}){
   }
   if(b.action==="job"){
    const j=await get(u.userId,String(b.id));if(!j?.title)throw Error("Вакансия не найдена.");if(b.email!==undefined){const email=String(b.email).trim().toLowerCase();if(email&&!/^[a-z0-9.!#$%&'*+\/=?^_`{|}~-]+@[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/i.test(email))throw Error("Проверьте адрес почты.");j.email=email;}
-   if(b.status==="queued"&&!j.email)throw Error("Укажите почту работодателя из вакансии.");if(["new","queued","hidden","interview","rejected"].includes(b.status))j.status=b.status;await put(u.userId,"job",j.id,j);return json({ok:true});
+   if(b.status==="queued"&&await isArchived(u.userId,j.id))throw Error("Набор закрыт.");
+   if(b.status==="queued"&&!j.email)throw Error("Укажите почту работодателя из вакансии.");if(["new","queued","hidden","interview","rejected"].includes(b.status))j.status=b.status;await patchJob(u.userId,j.id,{email:j.email,status:j.status});return json({ok:true});
   }
   if(b.action==="send")return await send(u.userId,String(b.id));
   throw Error("Неизвестное действие.");
  }catch(e){return json({error:(e as Error).message||"Не удалось выполнить действие."},400);}
 }
+async function isArchived(owner:string,id:string){
+ const group=groupVacancies(await rows(owner,"job")).find(job=>job.memberIds.includes(id));
+ return group?.availability==="closed";
+}
+async function patchJob(owner:string,id:string,changes:Partial<Job>){
+ await E.DB.prepare("UPDATE records SET data=json_patch(data,json(?)) WHERE id=? AND owner=? AND kind='job'").bind(JSON.stringify(changes),owner+":"+id,owner).run();
+}
 async function send(owner:string,id:string){
  if(!connected(owner))throw Error("Gmail ещё не подключён. Сначала настройте серверное подключение в разделе «Настройки».");
  const job=await get(owner,id) as Job,p=await get(owner,"profile");
  if(!job||job.status!=="queued"||!job.email)throw Error("Добавьте вакансию с почтой в очередь.");
+ if(await isArchived(owner,id))throw Error("Набор закрыт. Вакансия в архиве.");
  if(!p?.resumeKey||!p.name||!p.letter||!p.subject)throw Error("Загрузите PDF-резюме и заполните имя, тему и письмо.");
  const date=new Date().toISOString(),day=new Date().toLocaleDateString("en-CA",{timeZone:"Europe/Moscow"}),limit=p.dailyLimit||10;
  const resume=await E.BUCKET.get(p.resumeKey);if(!resume)throw Error("Резюме не найдено. Загрузите файл заново.");
  const token=await fetch("https://oauth2.googleapis.com/token",{method:"POST",body:new URLSearchParams({client_id:E.GMAIL_CLIENT_ID,client_secret:E.GMAIL_CLIENT_SECRET,refresh_token:refreshToken(owner),grant_type:"refresh_token"}),signal:AbortSignal.timeout(10000)}).then(r=>r.json()) as any;if(!token.access_token)throw Error("Gmail требует повторного подключения. Письмо не отправлено.");
+ if(await isArchived(owner,id))throw Error("Набор закрыт. Вакансия в архиве.");
  const applicationId=crypto.randomUUID(),company=job.company.toLowerCase().replace(/[^\p{L}\p{N}]/gu,"");
  const result=await E.DB.prepare("INSERT OR IGNORE INTO applications (id,owner,recipient,company,job_id,status,created_at,data) SELECT ?,?,?,?,?,?,?,? WHERE (SELECT COUNT(*) FROM applications WHERE owner=? AND json_extract(data,'$.day')=?) < ?").bind(applicationId,owner,job.email.toLowerCase(),company,job.id,"sending",date,JSON.stringify({day,title:job.title,company:job.company}),owner,day,limit).run();
  if(!result.meta.changes)throw Error("Отклик этой компании или на этот адрес уже был, либо достигнут дневной лимит.");
@@ -88,5 +111,5 @@ async function send(owner:string,id:string){
  let r:Response;try{r=await fetch("https://gmail.googleapis.com/gmail/v1/users/me/messages/send",{method:"POST",headers:{Authorization:"Bearer "+token.access_token,"Content-Type":"application/json"},body:JSON.stringify({raw:Buffer.from(mime).toString("base64url")}),signal:AbortSignal.timeout(20000)});}catch{await E.DB.prepare("UPDATE applications SET status='unknown' WHERE id=?").bind(applicationId).run();throw Error("Gmail не подтвердил результат. Проверьте «Отправленные» перед повторным действием; автоматический повтор заблокирован.");}
  const response=await r.json() as any;
  if(!r.ok||!response.id){await E.DB.prepare("UPDATE applications SET status='error' WHERE id=?").bind(applicationId).run();throw Error("Gmail не подтвердил отправку (HTTP "+r.status+"). Запись сохранена для проверки.");}
- await E.DB.prepare("UPDATE applications SET status='sent', data=? WHERE id=?").bind(JSON.stringify({day,title:job.title,company:job.company,gmailId:response.id}),applicationId).run();await put(owner,"job",job.id,{...job,status:"sent"});return json({ok:true,message:"Gmail принял письмо к отправке."});
+ await E.DB.prepare("UPDATE applications SET status='sent', data=? WHERE id=?").bind(JSON.stringify({day,title:job.title,company:job.company,gmailId:response.id}),applicationId).run();await patchJob(owner,job.id,{status:"sent"});return json({ok:true,message:"Gmail принял письмо к отправке."});
 }

@@ -190,3 +190,11 @@ a[href]:focus-visible, button:focus-visible, select:focus-visible { outline-offs
   .app-shell[data-section="jobs"] .onboarding { align-items: flex-start; }
   .app-shell[data-section="jobs"] .onboarding-end { justify-content: flex-start; }
 }
+
+.vacancy-check { display: flex; flex-wrap: wrap; align-items: center; gap: 7px 12px; margin-block: 9px; }
+.vacancy-status { color: var(--muted); font-size: 12px; }
+.job-bottom .vacancy-status { display: block; margin-top: 3px; }
+.vacancy-links { color: var(--muted); font-size: 13px; margin: 4px 0 11px; }
+.vacancy-links ul { margin-block: 6px; padding-left: 19px; }
+.vacancy-links a { color: var(--accent); overflow-wrap: anywhere; }
+.vacancy-links a svg { vertical-align: middle; }

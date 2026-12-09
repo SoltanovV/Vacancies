@@ -7,7 +7,7 @@ import {createHash} from "node:crypto";
 import {selectSources} from "../lib/source-selection.mjs";
 
 process.env.DATA_DIR=mkdtempSync(join(tmpdir(),"otklik-sources-"));
-const {ensureSources,runCollection}=await import("../build/collector.mjs");
+const {ensureSources,runCollection,saveJobs}=await import("../build/collector.mjs");
 const {db}=await import("../server/storage.mjs");
 const hash=url=>createHash("sha256").update(url).digest("hex").slice(0,32);
 function insert(owner,kind,id,data){
@@ -59,4 +59,16 @@ test("manual scopes and scheduled runs use the selected sources",async()=>{
     assert.deepEqual(run.results.map(s=>s.name).sort(),names);
   }
   assert.equal(sources(owner).find(s=>s.id==="company").lastCount,null);
+});
+
+test("reposts cannot replace an official posting with the same stored identity",async()=>{
+  const owner="posting-owner";
+  const direct={id:"stable",url:"https://acme.ru/jobs/backend-17",source:"acme.ru",title:"C# разработчик",company:"Acme",description:"Официальное описание",status:"new",tags:["C#"],foundAt:"2026-12-09T10:00:00Z"};
+  assert.equal(await saveJobs(owner,[direct],"2026-12-09T10:00:00Z"),1);
+  assert.equal(await saveJobs(owner,[{...direct,source:"Talanto",description:"Текст агрегатора",aggregatorUrl:"https://talanto.work/jobs/17"}],"2026-12-09T10:15:00Z"),0);
+  const saved=JSON.parse(db.prepare("SELECT data FROM records WHERE id=?").get(owner+":stable").data);
+  assert.equal(saved.source,"acme.ru");
+  assert.equal(saved.description,direct.description);
+  assert.equal(saved.lastSeenAt,"2026-12-09T10:00:00Z");
+  assert.equal(saved.aggregatorUrl,"https://talanto.work/jobs/17");
 });

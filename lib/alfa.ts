@@ -25,7 +25,7 @@ async function toJob(item: Listing): Promise<Job | null> {
   if (url.origin !== origin || !url.pathname.startsWith("/vacancies/")) return null;
   const emails = hiringEmails(content);
   return {
-    id: await hash(url.href), url: url.href, title, company: "Альфа-Банк", source: url.hostname,
+    id: await hash(url.href), url: url.href, title, company: "Альфа-Банк", source: url.hostname, pageKind:"detail",
     description: description.slice(0,18000), tags: tags(title + " " + description),
     email: emails.length === 1 ? emails[0] : "", emailCandidates: emails,
     salary: item.minSalary && item.minSalary > 0 ? "от " + item.minSalary.toLocaleString("ru-RU") + " ₽" : "Зарплата не указана",
