@@ -6,6 +6,8 @@ import { russianJobsUrl, russianSkillsUrl, searchHabr, searchRussianJobs, search
 import { talantoUrl, searchTalanto } from "./talanto";
 import { get, put, rows, runtime } from "./store";
 import { isBoard, selectSources } from "./source-selection.mjs";
+import {careerSitemap,linkedJobs,structuredCareerJobs} from "./career-pages";
+import {postingUrl} from "./vacancy-records.mjs";
 export const baseSources=[
  {name:"Хабр Карьера · .NET",url:"https://career.habr.com/vacancies/skills/net",kind:"board"},
  {name:"Хабр Карьера · C#",url:"https://career.habr.com/vacancies/programmist_c_sharp",kind:"board"},
@@ -98,6 +100,7 @@ export async function saveJobs(owner:string,jobs:Job[],observedAt=new Date().toI
   const old=JSON.parse(row.data) as Job;
   const links={
    ...(job.originUrl?{originUrl:job.originUrl}:{}),
+   ...(job.employerProfileUrl?{employerProfileUrl:job.employerProfileUrl}:{}),
    ...(job.referenceUrl?{referenceUrl:job.referenceUrl}:{}),
    ...(job.aggregatorUrl?{aggregatorUrl:job.aggregatorUrl,aggregatorSource:job.aggregatorSource||job.source}:{})
   };
@@ -133,6 +136,29 @@ export async function scanSource(owner:string,source:any){
   if(!isBoard(source)&&isBoard({url}))throw Error("Карьерная страница перенаправляет на агрегатор.");
   if(new URL(url).hostname==="career.habr.com")({jobs,warning}=await searchHabr(html,url));
   else if(source.kind==="inline")jobs=await inlineJobs(html,url,source.name);
+  else if(source.kind==="career"){
+   const page=new URL(url);
+   jobs=await structuredCareerJobs(html,page,source.name);
+   const links=new Set([...vacancyLinks(html,url),...linkedJobs(html,page)]);
+   const signal=AbortSignal.timeout(18000);
+   if(!jobs.length&&!links.size){
+    for(const entry of await careerSitemap(page,signal))if(postingUrl(entry.href))links.add(entry.href);
+   }
+   const remaining=[...links].filter(link=>!jobs.some(job=>job.url===link)).slice(0,12);
+   for(let i=0;i<remaining.length&&!signal.aborted;i+=3){
+    const batch=await Promise.allSettled(remaining.slice(i,i+3).map(async link=>{
+     const detail=await publicHtml(link,signal);
+     if(isBoard({url:detail.url}))return [];
+     const structured=await structuredCareerJobs(detail.html,new URL(detail.url),source.name);
+     if(structured.length)return structured;
+     const job=await parseJob(link,source.name,detail);
+     return isDeveloper(job.title,job.description)?[job]:[];
+    }));
+    for(const item of batch)if(item.status==="rejected")detailsFailed++;else jobs.push(...item.value);
+   }
+   if(!jobs.length)jobs=await inlineJobs(html,url,source.name);
+   if(signal.aborted)warning="Не все страницы удалось проверить за один проход.";
+  }
   else {
    const links=vacancyLinks(html,url).slice(0,40);
    for(let i=0;i<links.length;i+=3){const batch=await Promise.allSettled(links.slice(i,i+3).map(link=>parseJob(link,source.name)));for(const r of batch)if(r.status==="rejected"){detailsFailed++;}else if(isDeveloper(r.value.title,r.value.description))jobs.push(r.value);}

@@ -9,6 +9,8 @@ export async function parseBoard(html:string,base:string):Promise<Job[]>{
   if(!a)continue;const title=plain(a[2]);if(!isDeveloper(title,plain(classContents(card,"vacancy-card__skills"))))continue;
   const companyBlock=card.match(/class=["']vacancy-card__company["'][^>]*>([\s\S]*?)<\/div>/i)?.[1]||"";
   const company=plain(companyBlock.match(/<a[^>]*>([\s\S]*?)<\/a>/i)?.[1]||"");if(!company)continue;
+  const employerPath=companyBlock.match(/href=["'](\/companies\/[\w-]+)\/?["']/i)?.[1];
+  const employerProfileUrl=employerPath?new URL(employerPath,base).href:undefined;
   const url=safeJobURL(a[1],base);if(!/\/vacancies\/\d+$/.test(new URL(url).pathname))continue;
   const meta=plain(classContents(card,"vacancy-card__meta"));
   if(new URL(base).searchParams.has("q")&&!/Россия|Москва|Санкт-Петербург|Екатеринбург|Новосибирск|Казань|Пермь|Самара|Уфа|Челябинск|Краснодар|Калининград|Нижний Новгород|Воронеж|Томск|Омск|Тула|Ростов-на-Дону/i.test(meta))continue;
@@ -16,7 +18,7 @@ export async function parseBoard(html:string,base:string):Promise<Job[]>{
   const skillText=plain(classContents(card,"vacancy-card__skills"));
   const salary=meta.match(/(?:от\s*)?[\d\s]+(?:₽|руб\.?|\$|€)/)?.[0]?.trim()||"Зарплата не указана";
   const location=(meta.match(/(?:Москва|Санкт-Петербург|Пермь|Екатеринбург|Новосибирск|Казань|Тула|Челябинск|Уфа|Самара|Нижний Новгород|Россия)(?:[^•·]*)/i)?.[0]||"Россия · уточнить условия").slice(0,160);
-  out.push({id:await hash(url),title,company,url,location,salary,tags:tags(title+" "+skillText),email:"",description:`${title}. ${meta}. Технологии: ${skillText}. Полное описание и способ отклика — на странице работодателя на Хабр Карьере.`,source:"Хабр Карьера",status:"new",foundAt:new Date().toISOString(),remote:/удал[её]н/i.test(meta)});
+  out.push({id:await hash(url),title,company,url,location,salary,tags:tags(title+" "+skillText),email:"",description:`${title}. ${meta}. Технологии: ${skillText}. Полное описание и способ отклика — на странице работодателя на Хабр Карьере.`,source:"Хабр Карьера",status:"new",employerProfileUrl,foundAt:new Date().toISOString(),remote:/удал[её]н/i.test(meta)});
  }return out.filter((j,i,a)=>a.findIndex(x=>x.id===j.id)===i);
 }
 export async function inlineJobs(html:string,url:string,company:string){

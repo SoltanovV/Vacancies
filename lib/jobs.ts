@@ -2,7 +2,7 @@ import {isBoard} from "./source-selection.mjs";
 import {postingUrl} from "./vacancy-records.mjs";
 import {hasClosedNotice} from "./vacancy-closure.mjs";
 import { fetchPublicPage } from "../server/public-page";
-export type Job = {id:string;title:string;company:string;url:string;location:string;salary:string;tags:string[];email:string;description:string;source:string;status:string;foundAt:string;remote:boolean;emailCandidates?:string[];lastSeenAt?:string;checkedAt?:string;availability?:"open"|"closed"|"unverified";pageKind?:"detail"|"listing";originUrl?:string;referenceUrl?:string;aggregatorUrl?:string;aggregatorSource?:string;memberIds?:string[];verificationId?:string;alternateLinks?:{url:string;source:string}[]};
+export type Job = {id:string;title:string;company:string;url:string;location:string;salary:string;tags:string[];email:string;description:string;source:string;status:string;foundAt:string;remote:boolean;emailCandidates?:string[];lastSeenAt?:string;checkedAt?:string;availability?:"open"|"closed"|"unverified";pageKind?:"detail"|"listing";originUrl?:string;referenceUrl?:string;aggregatorUrl?:string;aggregatorSource?:string;employerProfileUrl?:string;memberIds?:string[];verificationId?:string;alternateLinks?:{url:string;source:string}[]};
 export const emailPattern = /[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?)+/g;
 export const dotnet = /[cс]\s*#|csharp|c-sharp|\.net\b|dotnet|asp\.net/i;
 export function hiringEmails(html:string){const text=plain(html);const all=[...new Set((text+" "+[...html.matchAll(/href=["']mailto:([^"'?]+)/gi)].map(x=>x[1]).join(" ")).match(emailPattern)||[])];return all.filter(email=>{if(/privacy|support|press|info@|sales|legal|security|example|sentry|noreply|no-reply/i.test(email))return false;if(/^(?:hr|jobs?|careers?|resume|recruit|talent|cv)(?:[._+-]|@)/i.test(email))return true;let index=text.indexOf(email);while(index>=0){if(/резюме|отдел кадров|отклик|recruit|send.{0,30}cv/i.test(text.slice(Math.max(0,index-160),index+email.length+80)))return true;index=text.indexOf(email,index+email.length);}return false;});}
@@ -33,21 +33,21 @@ export function plain(s:string){return s.replace(/<script\b[^>]*>[\s\S]*?<\/scri
 export function tags(s:string){return ["C#",".NET","ASP.NET","SQL","PostgreSQL","Docker","Kubernetes","RabbitMQ","Entity Framework","Unity","WPF"].filter(t=>s.toLowerCase().includes(t.toLowerCase()));}
 export async function hash(s:string){return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(s)))).map(x=>x.toString(16).padStart(2,"0")).join("").slice(0,32);}
 export function safeUrl(s:string){const u=new URL(s);if(u.protocol!=="https:"||u.username||u.password||u.port||!u.hostname.includes(".")||/[\[\]:]/.test(u.hostname)||/^[\d.]+$/.test(u.hostname)||/(^|\.)(localhost|local|internal|test|invalid)$/.test(u.hostname))throw Error("Нужна публичная HTTPS-ссылка на сайт компании.");return u;}
-export async function publicHtml(raw:string){
+export async function publicHtml(raw:string,signal?:AbortSignal){
  let url=safeUrl(raw);
  const visited=new Set<string>();
  for(let i=0;i<5;i++){
   if(visited.has(url.href))throw Error("Сайт перенаправляет по кругу. Откройте страницу работодателя вручную.");
   visited.add(url.href);
-  const page=await fetchPublicPage(url);
+  const page=await fetchPublicPage(url,"text/html",signal);
   if(page.status===200)return {html:page.html,url:url.href};
   if(!page.location)throw Error("Пустое перенаправление.");
   url=safeUrl(new URL(page.location,url).href);
  }
  throw Error("Сайт не выдал страницу после пяти перенаправлений. Откройте ссылку работодателя вручную.");
 }
-export async function parseJob(raw:string,company:string):Promise<Job>{
- const {html,url}=await publicHtml(raw);
+export async function parseJob(raw:string,company:string,page?:{html:string;url:string}):Promise<Job>{
+ const {html,url}=page??await publicHtml(raw);
  if(hasClosedNotice(html,plain))throw Error("Работодатель закрыл набор на эту вакансию.");
  const heading=plain(html.match(/<h1\b[^>]*>([\s\S]*?)<\/h1>/i)?.[1]||html.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1]||"Вакансия C# / .NET");
  const main=html.match(/<main\b[^>]*>([\s\S]*?)<\/main>/i)?.[1]||html.slice(Math.max(0,html.search(/<h1\b/i)));const description=plain(main).slice(0,18000);

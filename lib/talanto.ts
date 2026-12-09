@@ -25,8 +25,8 @@ function candidate(item: Listing) {
     && date >= Date.now() - 45 * 86400000 && developer.test(title) && stack.test(title + " " + skills)
     && !/\bQA\b|SDET|тестиров|преподавател|рекрутер/i.test(title);
 }
-async function api<T>(url: URL): Promise<T> {
-  const response = await fetch(url, {redirect:"manual", signal:AbortSignal.timeout(11000)});
+async function api<T>(url: URL, signal=AbortSignal.timeout(11000)): Promise<T> {
+  const response = await fetch(url, {redirect:"manual", signal});
   if (!response.ok) throw Error("HTTP " + response.status);
   return response.json() as Promise<T>;
 }
@@ -63,6 +63,21 @@ export async function talantoJob(item: Detail): Promise<Job | null> {
     tags:tags([item.title,...item.skills || []].join(" ")), email:emails.length === 1 ? emails[0] : "", emailCandidates:emails,
     salary, status:"new", remote:item.remote_type === "remote", foundAt:new Date().toISOString()};
 }
+export async function talantoDiscoveryJobs(skill:string,signal:AbortSignal){
+  const url=new URL("/api/jobs/",talantoUrl);
+  url.search=new URLSearchParams({regions:"Russia",skill,limit:"30",offset:"0"}).toString();
+  const page=await api<{items:Listing[]}>(url,signal);
+  const companies=new Map<string,Listing>();
+  for(const item of page.items??[]){
+    const company=item.company?.trim().toLowerCase();
+    if(company&&candidate(item)&&!companies.has(company))companies.set(company,item);
+    if(companies.size>=5)break;
+  }
+  const details=await Promise.allSettled([...companies.values()].map(item=>
+    api<Detail>(new URL("/api/jobs/"+item.id,talantoUrl),signal).then(talantoJob)));
+  return details.flatMap(result=>result.status==="fulfilled"&&result.value?[result.value]:[]);
+}
+
 export async function searchTalanto() {
   const candidates = new Set<string>();
   const errors: string[] = [];

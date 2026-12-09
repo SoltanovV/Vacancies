@@ -1,0 +1,82 @@
+.career-discovery {
+  margin-bottom: 22px;
+  padding: clamp(12px, 2vw, 19px);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface-soft);
+}
+.career-discovery .muted { margin: 8px 0 0; }
+.career-discovery-form, .source-actions {
+  display: flex;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.sources-heading { flex-wrap: wrap; }
+.source-actions { flex-shrink: 0; max-width: 100%; }
+.career-discovery-form label { flex: 1 1 250px; margin: 0; min-width: 0; }
+.career-discovery-error { color: var(--danger); }
+.career-suggestions { margin: 14px 0 0; padding: 0; list-style: none; }
+.career-suggestions li {
+  display: flex;
+  justify-content: space-between;
+  align-items: start;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  border-top: 1px solid var(--line);
+  padding: 12px 0;
+}
+.career-suggestions li:last-child { padding-bottom: 0; }
+.career-suggestions li > div { min-width: 0; }
+.career-suggestions small { display: block; color: var(--muted); margin: 4px 0; }
+.career-site-link { display: flex; align-items: center; gap: 5px; color: var(--accent); overflow-wrap: anywhere; }
+.career-site-link svg { flex-shrink: 0; }
+
+.vacancy-stats { display: grid; gap: 18px; }
+.stats-totals, .stats-grid { display: grid; gap: 16px; min-width: 0; margin: 0; }
+.stats-totals { grid-template-columns: repeat(auto-fit, minmax(min(118px, 100%), 1fr)); }
+.stats-grid { grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr); align-items: start; }
+.stats-total { display: grid; gap: 3px; padding: 15px 19px; }
+.stats-total dt { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+.stats-total dd { margin: 0; line-height: 1.35; font-size: clamp(23px, 3.2vw, 31px); font-weight: 750; font-variant-numeric: tabular-nums; }
+.stats-panel { min-width: 0; padding: clamp(14px, 2.5vw, 24px); }
+.stats-panel h2 { margin: 0; font-size: 17px; }
+.stats-panel .muted { margin: 4px 0 0; }
+.stats-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.stats-timeline, .stats-channel-list, .stats-ranking { margin: 16px 0 0; padding: 0; list-style: none; }
+.stats-timeline { display: grid; gap: clamp(3px, 1vw, 10px); }
+.stats-timeline li { min-width: 0; text-align: center; }
+.stats-timeline-track {
+  height: 126px;
+  display: flex;
+  align-items: end;
+  justify-content: center;
+  padding-top: 22px;
+  border-bottom: 1px solid var(--line);
+  background: repeating-linear-gradient(to top, transparent 0 30px, var(--line) 30px 31px);
+}
+.stats-timeline-bar { position: relative; width: min(100%, 34px); min-height: 2px; border-radius: 4px 4px 0 0; background: var(--action); }
+.stats-timeline-bar span { position: absolute; width: 100%; bottom: 100%; left: 0; font-size: clamp(9px, 1vw, 12px); color: var(--ink); }
+.stats-timeline-date { display: block; margin-top: 5px; color: var(--muted); font-size: 11px; }
+.stats-empty { padding-block: 27px 9px; }
+.stats-channel-track { display: flex; height: 13px; overflow: hidden; border-radius: 8px; margin-top: 17px; }
+.stats-channel-color[data-kind="direct"] { background: var(--action); }
+.stats-channel-color[data-kind="board"] { background: var(--success); }
+.stats-channel-color[data-kind="other"] { background: var(--field-line); }
+.stats-channel-list li { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 8px; margin-top: 8px; font-size: 13px; }
+.stats-channel-list i { width: 10px; height: 10px; border-radius: 3px; }
+.stats-ranking li { margin-bottom: 11px; }
+.stats-ranking li:last-child { margin-bottom: 0; }
+.stats-ranking li > div { display: flex; justify-content: space-between; gap: 8px; font-size: 13px; overflow-wrap: anywhere; }
+.stats-track { display: block; height: 5px; background: var(--surface-soft); border-radius: 5px; overflow: hidden; margin-top: 5px; }
+.stats-track > span { display: block; height: 100%; background: var(--action); }
+
+@media (max-width: 960px) {
+  .stats-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .stats-history { grid-column: 1 / -1; }
+  .stats-timeline-date[data-minor="true"] { visibility: hidden; }
+}
+@media (max-width: 640px) {
+  .stats-grid { grid-template-columns: minmax(0, 1fr); }
+  .career-discovery-form > button { width: 100%; }
+}

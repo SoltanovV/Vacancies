@@ -10,17 +10,21 @@ import ipaddr from "ipaddr.js";
 // https://gu-st.ru/content/lending/russian_trusted_root_ca_pem.crt
 const bankHosts = new Set(["www.tbank.ru", "job.mtsbank.ru", "job.alfabank.ru"]);
 const bankAuthorities = [...rootCertificates, bankRoot];
-export async function fetchPublicPage(url:URL,contentType:"text/html"|"application/json"="text/html"){
+export async function fetchPublicPage(url:URL,contentType:string|string[]="text/html",signal?:AbortSignal){
+  signal?.throwIfAborted();
   const addresses=await lookup(url.hostname,{all:true,family:4});
+  signal?.throwIfAborted();
   if(!addresses.length||addresses.some(({address})=>ipaddr.parse(address).range()!=="unicast"))throw Error("Нужен сайт с публичным адресом.");
   // Connect directly to the checked address, keeping the original hostname for TLS.
   const address=addresses[0].address;
   return new Promise<{status:number;location?:string;html:string}>((resolve,reject)=>{
-    const request=https.get(url,{hostname:address,servername:url.hostname,agent:false,ca:bankHosts.has(url.hostname)?bankAuthorities:undefined,signal:AbortSignal.timeout(20000),
+    const timeout=AbortSignal.timeout(20000);
+    const request=https.get(url,{hostname:address,servername:url.hostname,agent:false,ca:bankHosts.has(url.hostname)?bankAuthorities:undefined,signal:signal?AbortSignal.any([signal,timeout]):timeout,
       headers:{host:url.host,"user-agent":"PersonalDotnetJobFinder/1.0","accept-encoding":"gzip"}},response=>{
       const status=response.statusCode||500;
       if(status>=300&&status<400){response.destroy();return resolve({status,location:response.headers.location,html:""});}
-      if(status!==200||!response.headers["content-type"]?.includes(contentType)){
+      const actualType=response.headers["content-type"]?.toLowerCase()??"";
+      if(status!==200||![contentType].flat().some(type=>actualType.includes(type))){
         response.destroy();return reject(Object.assign(Error("Страница недоступна (HTTP "+status+")."),{httpStatus:status,pageUrl:url.href}));
       }
       const chunks:Buffer[]=[];

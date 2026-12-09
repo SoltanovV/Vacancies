@@ -8,7 +8,10 @@ import { runtime as env } from "../../../server/storage.mjs";
 import { hash, Job, parseJob, plain, safeUrl, tags } from "../../../lib/jobs";
 import { ensureSources, runCollection, saveJobs, scanSource } from "../../../lib/collector";
 import { defaultSchedule, validateSchedule } from "../../../lib/schedule";
+import { discoverCareerSources } from "../../../lib/career-discovery";
+import { careerKey, careerUrl } from "../../../lib/career-pages";
 const E=env as any;
+const careerSearches=new Set<string>();
 export const dynamic="force-dynamic";
 const json=(data:any,status=200)=>Response.json(data,{status,headers:{"Cache-Control":"private, no-store"}});
 async function put(owner:string,kind:string,id:string,data:any){await E.DB.prepare("INSERT INTO records (id,owner,kind,data) VALUES (?,?,?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data WHERE records.owner=excluded.owner").bind(owner+":"+id,owner,kind,JSON.stringify(data)).run();}
@@ -54,8 +57,29 @@ export async function POST(request:Request,u:{userId:string}){
   if(b.action==="profile"){
    const old=await get(u.userId,"profile")||{};await put(u.userId,"profile","profile",{...old,name:String(b.name||"").slice(0,120),email:String(b.email||"").trim().slice(0,160),level:String(b.level||"any").slice(0,30),city:String(b.city||"").slice(0,120)});return json({ok:true});
   }
+  if(b.action==="discoverCareerSources"){
+   const query=typeof b.query==="string"?b.query.trim().slice(0,500):"";
+   const owner=u.userId;
+   if(careerSearches.has(owner))return json({error:"Поиск карьерных сайтов уже выполняется."},409);
+   careerSearches.add(owner);
+   try{
+    await ensureSources(owner);
+    return json(await discoverCareerSources(query,await rows(owner,"job"),await rows(owner,"source")));
+   }finally{careerSearches.delete(owner);}
+  }
   if(b.action==="source"){
-   await ensureSources(u.userId);const url=safeUrl(String(b.url)).href,id="source-"+await hash(url);if(await get(u.userId,id))return json({ok:true,message:"Этот источник уже в списке."});if((await rows(u.userId,"source")).length>=200)throw Error("Можно добавить до 200 источников.");await put(u.userId,"source",id,{id,url,name:String(b.name||new URL(url).hostname).slice(0,120),lastScan:null});return json({ok:true});
+   const owner=u.userId;
+   await ensureSources(owner);
+   const discovered=b.kind==="career";
+   const address=discovered?careerUrl(String(b.url)):safeUrl(String(b.url));
+   if(!address)throw Error("Укажи публичный адрес сайта работодателя.");
+   const url=address.href,id="source-"+await hash(url);
+   const sources=await rows(owner,"source");
+   if(sources.some(source=>source.id===id || (discovered&&careerKey(source.url)===careerKey(url))))return json({ok:true,message:"Этот источник уже в списке."});
+   if(sources.length>=200)throw Error("Можно добавить до 200 источников.");
+   await put(owner,"source",id,{id,url,name:String(b.name||address.hostname).trim().slice(0,120)||address.hostname,lastScan:null,
+    ...(discovered?{kind:"career",enabled:true}:{})});
+   return json({ok:true,message:"Сайт добавлен в автопоиск."});
   }
   if(b.action==="deleteSource"){await E.DB.prepare("DELETE FROM records WHERE id=? AND owner=? AND kind='source'").bind(u.userId+":"+b.id,u.userId).run();return json({ok:true});}
   if(b.action==="import"){const j=await parseJob(String(b.url),String(b.company||""));await saveJobs(u.userId,[j]);return json({ok:true,message:"Вакансия добавлена. Отклик доступен на странице источника."});}
