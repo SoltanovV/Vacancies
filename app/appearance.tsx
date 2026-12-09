@@ -1,4 +1,5 @@
-import {LayoutGrid,List,Palette as PaletteIcon,SunMoon} from "lucide-react";
+import {LayoutGrid,List,Monitor,Moon,Sun} from "lucide-react";
+import type {ReactNode} from "react";
 
 export type Layout = "list" | "cards";
 export type Palette = "indigo" | "green";
@@ -28,30 +29,46 @@ type AppearanceControlsProps = {
   changeTheme: (value: Theme) => void;
 };
 
-export default function AppearanceControls({layout,palette,theme,changeLayout,changePalette,changeTheme}: AppearanceControlsProps) {
-  return <div className="appearance-controls">
-    <div className="view-switch" role="group" aria-label="Вид ленты">
-      <button type="button" aria-label="Рабочий список" aria-pressed={layout==="list"} onClick={()=>changeLayout("list")}>
-        <List size={17} aria-hidden="true"/><span>Список</span>
-      </button>
-      <button type="button" aria-label="Лента карточек" aria-pressed={layout==="cards"} onClick={()=>changeLayout("cards")}>
-        <LayoutGrid size={16} aria-hidden="true"/><span>Карточки</span>
-      </button>
-    </div>
-    <div className="theme-switch">
-      <PaletteIcon size={16} aria-hidden="true"/>
-      <select aria-label="Цветовая палитра" value={palette} onChange={event=>changePalette(event.target.value as Palette)}>
-        <option value="indigo">Индиго</option>
-        <option value="green">Тёплая зелёная</option>
-      </select>
-    </div>
-    <div className="theme-switch">
-      <SunMoon size={16} aria-hidden="true"/>
-      <select aria-label="Цветовая тема" value={theme} onChange={event=>changeTheme(event.target.value as Theme)}>
-        <option value="system">Как в системе</option>
-        <option value="light">Светлая</option>
-        <option value="dark">Тёмная</option>
-      </select>
+type AppearanceOption<T> = {value: T; label: string; icon: ReactNode};
+
+function AppearanceChoice<T extends string>({name, label, value, options, onChange}: {
+  name: string;
+  label: string;
+  value: T;
+  options: AppearanceOption<T>[];
+  onChange: (value: T) => void;
+}) {
+  return <div className="appearance-choice">
+    <span className="appearance-label" id={name}>{label}</span>
+    <div className="appearance-options" role="radiogroup" aria-labelledby={name}>
+      {options.map(option => <label className="appearance-option" key={option.value}>
+        <input type="radio" name={name} value={option.value} checked={value === option.value}
+          onChange={() => onChange(option.value)}/>
+        <span className="appearance-option-face">
+          {option.icon}
+          {option.label}
+        </span>
+      </label>)}
     </div>
   </div>;
+}
+
+export default function AppearanceControls({layout,palette,theme,changeLayout,changePalette,changeTheme}: AppearanceControlsProps) {
+  return <section className="panel appearance-panel" aria-labelledby="appearance-heading">
+    <h2 id="appearance-heading">Внешний вид</h2>
+    <p className="muted">Изменения применяются сразу и сохраняются в этом браузере.</p>
+    <AppearanceChoice<Theme> name="appearance-theme" label="Тема" value={theme} onChange={changeTheme} options={[
+      {value: "system", label: "Как в системе", icon: <Monitor size={17} aria-hidden="true"/>},
+      {value: "light", label: "Светлая", icon: <Sun size={17} aria-hidden="true"/>},
+      {value: "dark", label: "Тёмная", icon: <Moon size={17} aria-hidden="true"/>}
+    ]}/>
+    <AppearanceChoice<Layout> name="appearance-layout" label="Вид вакансий" value={layout} onChange={changeLayout} options={[
+      {value: "list", label: "Список", icon: <List size={17} aria-hidden="true"/>},
+      {value: "cards", label: "Карточки", icon: <LayoutGrid size={17} aria-hidden="true"/>}
+    ]}/>
+    <AppearanceChoice<Palette> name="appearance-palette" label="Цветовая палитра" value={palette} onChange={changePalette} options={[
+      {value: "indigo", label: "Индиго", icon: <span className="palette-swatch" data-palette="indigo" aria-hidden="true"/>},
+      {value: "green", label: "Тёплая зелёная", icon: <span className="palette-swatch" data-palette="green" aria-hidden="true"/>}
+    ]}/>
+  </section>;
 }

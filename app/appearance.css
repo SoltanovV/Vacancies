@@ -66,18 +66,73 @@ a[href]:focus-visible, button:focus-visible, select:focus-visible { outline-offs
 :root:not([data-palette="green"]) .sidebar { overflow-y: auto; }
 
 .topbar { min-height: 60px; height: auto; gap: 10px 20px; flex-wrap: wrap; padding: 10px 24px; }
-.account-links { gap: 12px; }
-.appearance-controls, .view-switch, .theme-switch { display: flex; align-items: center; gap: 6px; }
-.appearance-controls { flex-wrap: wrap; }
-.view-switch { gap: 3px; padding: 3px; border-radius: 9px; background: var(--surface-soft); }
-.view-switch button {
-  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
-  min-height: 34px; padding: 5px 9px; border-radius: 7px; color: var(--muted);
-  border: 1px solid transparent; background: transparent; font-size: 13px;
+.account-links { gap: 12px; margin-inline-start: auto; }
+.settings-grid { max-width: 930px; }
+.settings-grid .panel > h2 { font-size: 18px; margin-block: 0 12px; }
+.settings-grid .appearance-panel { grid-column: 1 / -1; }
+.appearance-panel > .muted { margin: 0 0 19px; }
+.appearance-choice {
+  display: grid;
+  grid-template-columns: minmax(140px, 1fr) minmax(0, 2fr);
+  align-items: center;
+  gap: 10px 20px;
+  padding-block: 13px;
+  border-top: 1px solid var(--line);
 }
-.view-switch button[aria-pressed="true"] { color: var(--accent); background: var(--surface); border-color: var(--line); font-weight: 650; }
-.theme-switch { padding-left: 5px; color: var(--muted); }
-.theme-switch select { background-image: none; appearance: auto; font-size: 13px; padding: 5px 7px; min-height: 37px; }
+.appearance-choice:last-child { padding-bottom: 0; }
+.appearance-label { font-size: 14px; font-weight: 650; }
+.appearance-options { display: flex; flex-wrap: wrap; gap: 7px; }
+.appearance-option { position: relative; margin: 0; cursor: pointer; }
+.appearance-option input {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  opacity: 0;
+  width: 100%;
+  height: 100%;
+  cursor: pointer;
+}
+.appearance-option-face {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 42px;
+  padding: 7px 12px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 600;
+}
+.appearance-option-face svg { flex-shrink: 0; }
+.appearance-option:hover .appearance-option-face {
+  color: var(--ink);
+  background: var(--surface-soft);
+  border-color: var(--accent-line);
+}
+.appearance-option input:checked + .appearance-option-face {
+  color: var(--accent);
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1px var(--accent-line);
+}
+.appearance-option input:focus-visible + .appearance-option-face {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+.palette-swatch {
+  display: inline-block;
+  flex: 0 0 14px;
+  height: 14px;
+  border: 1px solid var(--accent-line);
+  border-radius: 50%;
+}
+.palette-swatch[data-palette="indigo"] { background: light-dark(#5464cb, #b2bfff); }
+.palette-swatch[data-palette="green"] { background: light-dark(#3b825c, #94ebba); }
+@media (forced-colors: active) {
+  .appearance-option input:checked + .appearance-option-face { border: 2px solid Highlight; }
+}
 
 :root[data-palette="green"] .app-shell { display: block; }
 :root[data-palette="green"] .sidebar {
@@ -156,12 +211,7 @@ a[href]:focus-visible, button:focus-visible, select:focus-visible { outline-offs
 }
 @media (max-width: 500px) {
   .topbar { padding: 8px 10px; gap: 6px; }
-  .appearance-controls { gap: 4px; }
-  .view-switch button>span { display: none; }
-  .view-switch button { min-width: 38px; min-height: 38px; padding: 4px; }
-  .theme-switch { padding: 0; }
-  .theme-switch>svg { display: none; }
-  .theme-switch select { min-height: 39px; }
+  .appearance-choice { grid-template-columns: minmax(0, 1fr); }
   .account-links { font-size: 12px; }
   .vacancy-list .job-top { flex-wrap: wrap; }
   .vacancy-list .job-title { min-width: 95px; }
