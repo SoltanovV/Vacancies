@@ -71,9 +71,9 @@ export default function Dashboard(){
     .finally(()=>pendingViews.current.delete(job.id));
  }
  const feedRequest=useRef(0);
- async function refreshFeed(){
+ async function refreshFeed(background=false){
   const requestId=++feedRequest.current;
-  const response=await fetch("/api/workspace",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"visitFeed"})});
+  const response=await fetch("/api/workspace",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"visitFeed",background})});
   if(response.status===401){location.assign("/login");return;}
   if(!response.ok)throw Error("Не удалось обновить список новых вакансий.");
   const result=await response.json();
@@ -84,10 +84,44 @@ export default function Dashboard(){
  }
  useEffect(()=>{
   if(!loaded||tab!=="jobs")return;
-  const refresh=()=>{if(document.visibilityState==="visible")refreshFeed().catch(e=>setError(e.message));};
-  refresh();
-  document.addEventListener("visibilitychange",refresh);
-  return ()=>{++feedRequest.current;document.removeEventListener("visibilitychange",refresh);};
+  const visit=()=>{if(document.visibilityState==="visible")refreshFeed().catch(e=>setError(e.message));};
+  visit();
+  document.addEventListener("visibilitychange",visit);
+  const timer=window.setInterval(()=>{
+   if(document.visibilityState==="visible")void refreshFeed(true).catch(()=>{});
+  },60000);
+  return ()=>{
+   ++feedRequest.current;
+   window.clearInterval(timer);
+   document.removeEventListener("visibilitychange",visit);
+  };
+ },[loaded,tab]);
+ useEffect(()=>{
+  if(!loaded||tab!=="schedule")return;
+  const controller=new AbortController();
+  let pending=false;
+  async function refreshSearchStatus(){
+   if(pending||document.visibilityState!=="visible")return;
+   pending=true;
+   try{
+    const response=await fetch("/api/workspace?view=search-status",{cache:"no-store",signal:controller.signal});
+    if(controller.signal.aborted)return;
+    if(response.status===401){location.assign("/login");return;}
+    if(!response.ok)return;
+    const status=await response.json();
+    if(!controller.signal.aborted)setData((current:any)=>({...current,...status}));
+   }catch{
+    // Keep the last known status during transient connection errors.
+   }finally{pending=false;}
+  }
+  void refreshSearchStatus();
+  const timer=window.setInterval(refreshSearchStatus,15000);
+  document.addEventListener("visibilitychange",refreshSearchStatus);
+  return ()=>{
+   window.clearInterval(timer);
+   document.removeEventListener("visibilitychange",refreshSearchStatus);
+   controller.abort();
+  };
  },[loaded,tab]);
  const fileInput=useRef<HTMLInputElement>(null);
  async function load(){const r=await fetch("/api/workspace",{cache:"no-store"});if(r.status===401){location.assign("/login");throw Error("Войдите в аккаунт");}const d:any=await r.json();if(!r.ok)throw Error(d.error||"Не удалось загрузить данные");setData(d);setProfile({...defaults,...d.profile});setLoaded(true);}
@@ -206,7 +240,7 @@ export default function Dashboard(){
    {tab==="resume"&&<div className="form-grid"><section className="panel"><h2>Резюме</h2><p className="muted">По навыкам из PDF рассчитывается совпадение с вакансией.</p><button className="upload-zone" disabled={disabled} onClick={()=>fileInput.current?.click()}><Upload size={30}/><strong>{profile.resumeName||"Загрузить своё резюме"}</strong><span>PDF до 5 МБ · нажми, чтобы выбрать файл</span></button><input ref={fileInput} hidden type="file" accept="application/pdf,.pdf" onChange={async e=>{const f=e.target.files?.[0];if(f){const body=new FormData();body.set("file",f);await action({},"Загружаю резюме",body);}e.target.value="";}}/><form onSubmit={e=>{e.preventDefault();action({action:"profile",...profile});}}><label>Имя и фамилия<input required value={profile.name} onChange={e=>setProfile({...profile,name:e.target.value})} placeholder="Как представить тебя работодателю"/></label><label>Контактный email<input type="email" value={profile.email} onChange={e=>setProfile({...profile,email:e.target.value})} placeholder="name@example.com"/></label><button className="primary" disabled={disabled}>Сохранить профиль</button></form></section></div>}
    {tab==="sources"&&<section className="panel"><div className="section-title"><div><h2>Источники поиска <span>{data.sources.length}</span></h2><p className="muted">По расписанию проверяются все включённые источники. В ленте можно запустить поиск отдельно по работодателям или агрегаторам.</p></div><button className="primary" disabled={disabled} onClick={()=>openModal("source")}><Plus size={17}/>Добавить компанию</button></div>{data.sources.length===0?<div className="empty compact"><Building2 size={42}/><h3>Собери свой список компаний</h3><p>Вставь ссылку на раздел вакансий. Страницы, которые требуют вход или загружаются скриптами, можно разбирать по прямым ссылкам.</p><button className="primary" onClick={()=>openModal("source")}><Plus size={16}/>Добавить первый источник</button></div>:data.sources.map((s:any)=><div className="source-row" key={s.id}><span className="company-logo"><Building2 size={23}/></span><div><strong>{s.name}</strong><a href={s.url} target="_blank" rel="noreferrer">{s.url}</a><small>{s.lastScan?"Проверено "+new Date(s.lastScan).toLocaleString("ru-RU"):"Ещё не проверяли"} · {isBoard(s)?"Лента разных компаний":"Сайт работодателя"}</small>{s.status&&<small className={s.status==="error"?"source-error":""}>{({ok:"Проверен",empty:"Нет подходящих вакансий",partial:"Проверен частично",error:"Недоступен"} as any)[s.status]}{s.status!=="error"&&" · найдено "+(s.lastCount??0)}{s.error?" · "+s.error:""}</small>}</div><label className="source-toggle"><input type="checkbox" checked={s.enabled!==false} disabled={disabled} onChange={e=>action({action:"toggleSource",id:s.id,enabled:e.target.checked})}/>В поиске</label><button className="secondary" disabled={disabled} onClick={()=>action({action:"scan",id:s.id},"Проверяю сайт компании")}><RefreshCw size={16}/>Проверить</button><button className="icon-button" disabled={disabled} aria-label={"Удалить источник "+s.name} onClick={()=>action({action:"deleteSource",id:s.id})}><X size={17}/></button></div>)}</section>}
    {tab==="companies"&&<Companies jobs={activeJobs} onOpen={openJob}/>}
-   {tab==="schedule"&&<SearchSchedule config={data.schedule} scheduler={data.scheduler} run={data.searchRun} busy={disabled} onSave={action} onSearch={()=>action({action:"searchAll"},"Проверяю все источники")}/>}
+    {tab==="schedule"&&<SearchSchedule config={data.schedule} scheduler={data.scheduler} run={data.searchRun} lastScheduledAt={data.lastScheduledAt} busy={disabled} onSave={action} onSearch={()=>action({action:"searchAll"},"Проверяю все источники")}/>}
    {tab==="tracker"&&<section className="panel"><div className="section-title"><h2>История отправки <span>{data.applications.length}</span></h2><button className="secondary" onClick={download}><Download size={16}/>Экспорт данных</button></div>{data.applications.length===0?<div className="empty compact"><Send size={42}/><h3>История отправки пуста</h3><p>Здесь собраны письма, которые раньше отправлялись из кабинета.</p><button className="primary" onClick={()=>setTab("jobs")}>Перейти к вакансиям</button></div>:<div className="table-wrap"><table><thead><tr><th>Компания / вакансия</th><th>Получатель</th><th>Дата</th><th>Результат</th></tr></thead><tbody>{data.applications.map((a:any)=>{const d=JSON.parse(a.data);return <tr key={a.id}><td><strong>{d.company}</strong><small>{d.title}</small></td><td>{a.recipient}</td><td>{new Date(a.created_at).toLocaleString("ru-RU")}</td><td><span className={a.status==="sent"?"badge green":"badge"}>{({sent:"Принято Gmail",sending:"Отправка начата",unknown:"Нужна проверка Gmail",error:"Ошибка отправки"} as any)[a.status]||a.status}</span></td></tr>;})}</tbody></table></div>}</section>}
    {tab==="settings"&&<div className="form-grid settings-grid">
     <AppearanceControls layout={appearance.layout} palette={appearance.palette} theme={appearance.theme} changeLayout={changeLayout} changePalette={changePalette} changeTheme={changeTheme}/>

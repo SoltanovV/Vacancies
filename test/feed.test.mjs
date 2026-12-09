@@ -33,3 +33,14 @@ test("opening a card persists for its owner and only for that owner",()=>{
   assert.deepEqual(getViewedJobs("alice"),["common"]);
   assert.deepEqual(getViewedJobs("bob"),[]);
 });
+
+test("background refresh shows new vacancies without counting as a new visit",()=>{
+  const owner="background";
+  const gap=30*60*1000;
+  add(owner,"old");
+  assert.deepEqual(visitFeed(owner,0).freshIds,[]);
+  add(owner,"during-visit");
+  assert.deepEqual(visitFeed(owner,gap+1,{background:true}).freshIds,["during-visit"]);
+  add(owner,"after-visit");
+  assert.deepEqual(visitFeed(owner,gap+2).freshIds,["after-visit"]);
+});

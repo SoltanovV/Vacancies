@@ -14,7 +14,23 @@ const json=(data:any,status=200)=>Response.json(data,{status,headers:{"Cache-Con
 async function put(owner:string,kind:string,id:string,data:any){await E.DB.prepare("INSERT INTO records (id,owner,kind,data) VALUES (?,?,?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data WHERE records.owner=excluded.owner").bind(owner+":"+id,owner,kind,JSON.stringify(data)).run();}
 async function rows(owner:string,kind:string){return (await E.DB.prepare("SELECT data FROM records WHERE owner=? AND kind=?").bind(owner,kind).all()).results.map((r:any)=>JSON.parse(r.data));}
 async function get(owner:string,id:string){const r=await E.DB.prepare("SELECT data FROM records WHERE id=? AND owner=?").bind(owner+":"+id,owner).first();return r?JSON.parse(r.data):null;}
-export async function GET(u:{userId:string}){if(!u)return json({error:"Войдите в личный кабинет."},401);try{await ensureSources(u.userId);return json({schedule:{...defaultSchedule,...await get(u.userId,"search-schedule")},searchRun:await get(u.userId,"search-run"),scheduler:await get(u.userId,"scheduler-service"),profile:await get(u.userId,"profile")||{},jobs:groupVacancies(await rows(u.userId,"job")),sources:await rows(u.userId,"source"),applications:(await E.DB.prepare("SELECT * FROM applications WHERE owner=? ORDER BY created_at DESC").bind(u.userId).all()).results});}catch{return json({error:"Не удалось загрузить данные. Попробуйте обновить страницу."},503);}}
+export async function GET(u:{userId:string},view?:string|null){
+ if(!u)return json({error:"Войдите в личный кабинет."},401);
+ const owner=u.userId;
+ try{
+  const savedSchedule=await get(owner,"search-schedule");
+  const status={
+   searchRun:await get(owner,"search-run"),
+   scheduler:await get(owner,"scheduler-service"),
+   lastScheduledAt:savedSchedule?.lastScheduledAt??null
+  };
+  if(view==="search-status")return json(status);
+  await ensureSources(owner);
+  return json({schedule:{...defaultSchedule,...savedSchedule},...status,profile:await get(owner,"profile")||{},
+   jobs:groupVacancies(await rows(owner,"job")),sources:await rows(owner,"source"),
+   applications:(await E.DB.prepare("SELECT * FROM applications WHERE owner=? ORDER BY created_at DESC").bind(owner).all()).results});
+ }catch{return json({error:"Не удалось загрузить данные. Попробуйте обновить страницу."},503);}
+}
 export async function POST(request:Request,u:{userId:string}){
  if(!u)return json({error:"Войдите в личный кабинет."},401);
  if(request.headers.get("origin")!==new URL(request.url).origin)return json({error:"Недопустимый источник запроса."},403);
@@ -35,7 +51,7 @@ export async function POST(request:Request,u:{userId:string}){
   if(b.action==="visitFeed"){
    const owner=u.userId;
    const ranking=await resumeMatch(owner,await get(owner,"profile"));
-   const feed=visitFeed(owner);
+   const feed=visitFeed(owner,Date.now(),{background:b.background===true});
    const scores=ranking.state==="ready"
     ? feed.jobs.map(job=>[job.id,matchJob(job,ranking.skills)])
     : [];

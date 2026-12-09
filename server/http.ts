@@ -130,7 +130,7 @@ const server=createServer(async(req,res)=>{
     if(method==="GET"&&pathname==="/")return html(doc("Кабинет",'<div id="root"></div><script src="/app.js" defer></script>'));
     if(pathname==="/api/workspace"&&(method==="GET"||method==="POST")){
       const user={userId:String(account.id)};
-      const response=method==="GET"?await GET(user):await POST(new Request(url,{method,headers:{"origin":origin,"content-type":String(req.headers["content-type"]||"")},body:await body(req,8000000)}),user);
+      const response=method==="GET"?await GET(user,url.searchParams.get("view")):await POST(new Request(url,{method,headers:{"origin":origin,"content-type":String(req.headers["content-type"]||"")},body:await body(req,8000000)}),user);
       res.writeHead(response.status,Object.fromEntries(response.headers));res.end(Buffer.from(await response.arrayBuffer()));return;
     }
     json({error:"Страница не найдена."},404);
