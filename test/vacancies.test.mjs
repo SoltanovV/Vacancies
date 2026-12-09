@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {groupVacancies,postingUrl} from "../lib/vacancy-records.mjs";
+import {getApplicationLink,groupVacancies,postingUrl} from "../lib/vacancy-records.mjs";
 import {hasClosedNotice} from "../lib/vacancy-closure.mjs";
 
 const direct={
@@ -11,12 +11,12 @@ const board={
   ...direct,id:"board",url:"https://talanto.work/jobs/listing-17",source:"Talanto",foundAt:"2026-12-08"
 };
 
-test("a confirmed duplicate keeps the employer URL and queued record identity",()=>{
-  const [job]=groupVacancies([direct,{...board,originUrl:direct.url+"?utm_source=board",status:"queued",email:"saved@acme.ru"}]);
+test("a confirmed duplicate keeps the employer URL and prior application identity",()=>{
+  const [job]=groupVacancies([direct,{...board,originUrl:direct.url+"?utm_source=board",status:"sent",email:"saved@acme.ru"}]);
   assert.equal(job.id,"board");
   assert.equal(job.verificationId,"employer");
   assert.equal(job.url,direct.url);
-  assert.equal(job.status,"queued");
+  assert.equal(job.status,"sent");
   assert.equal(job.email,"saved@acme.ru");
   assert.equal(job.foundAt,"2026-12-08");
   assert.deepEqual(job.alternateLinks,[{url:board.url,source:"Talanto"}]);
@@ -51,3 +51,14 @@ test("only explicit closing notices qualify",()=>{
   assert.equal(hasClosedNotice("<script>var emptyState='<p>Вакансия закрыта</p>'</script>",plain),false);
 });
 
+
+test("application links prefer the employer, identify fallback publications and exclude closed jobs",()=>{
+  assert.deepEqual(getApplicationLink(direct),{url:direct.url,label:"Откликнуться"});
+  assert.deepEqual(getApplicationLink({...board,originUrl:direct.url+"?utm_source=board"}),{url:direct.url,label:"Откликнуться"});
+  assert.deepEqual(getApplicationLink(board),{url:board.url,label:"Открыть публикацию"});
+  assert.equal(getApplicationLink({...direct,availability:"closed"}),null);
+  assert.equal(getApplicationLink({...direct,url:"http://acme.ru/jobs/backend-17"}),null);
+});
+test("a legacy queue record appears as an ordinary vacancy",()=>{
+  assert.equal(groupVacancies([{...direct,status:"queued"}])[0].status,"new");
+});

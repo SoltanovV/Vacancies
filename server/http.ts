@@ -38,7 +38,12 @@ function confirmationPage(id:string,email:string,error=""){
     '<form method="post" action="/register/resend">'+challenge+'<button class="secondary">Отправить код ещё раз</button></form>'+
     '<p><a href="/register">Указать другой адрес</a> · <a href="/login">Войти</a></p>');
 }
-function accountPage(account:any){return card("Мой аккаунт",'<p>Логин <strong>'+escape(account.login)+'</strong></p><p><a href="/">Вернуться в кабинет</a></p><h2>Почта для откликов</h2>'+(gmail.connected(account.id)?'<p>Gmail подключён к этому кабинету.</p><form method="post" action="/gmail/disconnect"><button>Отключить Gmail</button></form>':gmail.available()?'<form method="post" action="/gmail/connect"><button>Подключить свой Gmail</button></form>':'<p>Для отправки писем администратору нужно настроить OAuth-клиент Google на сервере.</p>')+'<h2>Сменить пароль</h2><form method="post" action="/password">'+input("Текущий пароль","current","password","current-password")+newPassword+'<button>Сохранить пароль</button></form><form method="post" action="/logout"><button>Выйти</button></form>');}
+function accountPage(account:any){
+  const legacyMail=gmail.connected(account.id)?'<h2>Подключение Gmail</h2><form method="post" action="/gmail/disconnect"><button>Удалить подключение в приложении</button></form>':"";
+  return card("Мой аккаунт",'<p>Логин <strong>'+escape(account.login)+'</strong></p><p><a href="/">Вернуться в кабинет</a></p>'+legacyMail+
+    '<h2>Сменить пароль</h2><form method="post" action="/password">'+input("Текущий пароль","current","password","current-password")+newPassword+
+    '<button>Сохранить пароль</button></form><form method="post" action="/logout"><button>Выйти</button></form>');
+}
 async function body(req:any,max:number){
   const chunks=[];let size=0;
   for await (const chunk of req){size+=chunk.length;if(size>max)throw Object.assign(Error("Слишком большой запрос."),{status:413});chunks.push(chunk);}
@@ -121,8 +126,6 @@ const server=createServer(async(req,res)=>{
     if(!account)return pathname.startsWith("/api/")?json({error:"Войдите в личный кабинет."},401):go("/login");
     if(method==="POST"&&pathname==="/logout"){db.prepare("DELETE FROM sessions WHERE digest=?").run(account.digest);res.setHeader("Set-Cookie",sessionCookie(null,secure));return go("/login");}
     if(method==="GET"&&pathname==="/account")return html(accountPage(account));
-    if(method==="POST"&&pathname==="/gmail/connect")return go(gmail.begin(account.id,origin));
-    if(method==="GET"&&pathname==="/gmail/callback"){await gmail.finish(account.id,url);return go("/account");}
     if(method==="POST"&&pathname==="/gmail/disconnect"){gmail.disconnect(account.id);return go("/account");}
     if(method==="GET"&&pathname==="/")return html(doc("Кабинет",'<div id="root"></div><script src="/app.js" defer></script>'));
     if(pathname==="/api/workspace"&&(method==="GET"||method==="POST")){
