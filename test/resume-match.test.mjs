@@ -4,9 +4,10 @@ import {spawnSync} from "node:child_process";
 import {mkdtempSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
+import {primaryResumeKeywords} from "../lib/resume-keywords.mjs";
 process.env.DATA_DIR=mkdtempSync(join(tmpdir(),"otklik-resume-"));
 const {db}=await import("../server/storage.mjs");
-const {resumeMatch}=await import("../server/resume-match.mjs");
+const {resumeMatch,resumeSearchKeywords}=await import("../server/resume-match.mjs");
 
 function pdf(text) {
   const stream="BT /F1 14 Tf 50 700 Td ("+text+") Tj ET\n";
@@ -39,5 +40,21 @@ test("ranking reads existing PDF files and recomputes when a new one is uploaded
   assert.deepEqual(await resumeMatch("alice",{resumeKey:"second/resume.pdf"}),{
     state:"ready",skills:["Docker","Java"]
   });
+  assert.deepEqual(await resumeSearchKeywords("alice",{resumeKey:"legacy/resume.pdf"}),{
+    state:"ready",keywords:["C#",".NET"]
+  });
+  assert.deepEqual(await resumeSearchKeywords("alice",{resumeKey:"second/resume.pdf"}),{
+    state:"ready",keywords:["Java"]
+  });
   assert.deepEqual(resumeMatch("bob",{}),{state:"missing",skills:[]});
+});
+
+test("initial search keywords prefer the main stack over supporting tools and old projects",()=>{
+  assert.deepEqual(primaryResumeKeywords([
+    "Senior C# / .NET разработчик","Ключевые навыки: C#, .NET, ASP.NET Core, Docker, SQL, Git, PostgreSQL",
+    "Опыт работы","Java Developer, Spring Boot","Java Developer, Kotlin","Проект на Unity и Python"
+  ].join("\n")),["C#",".NET","ASP.NET"]);
+  assert.deepEqual(primaryResumeKeywords("Python Developer\nSkills: Python, FastAPI, PostgreSQL, Docker\nEducation\nProject in Java"),["Python","FastAPI"]);
+  assert.deepEqual(primaryResumeKeywords("Технологии\nGit, SQL, Docker, Kubernetes, Redis"),[]);
+  assert.deepEqual(primaryResumeKeywords("Навыки: Go, PostgreSQL"),["Go"]);
 });

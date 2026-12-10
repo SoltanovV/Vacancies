@@ -1,5 +1,5 @@
 import {useEffect,useMemo,useState} from "react";
-import {Plus,X} from "lucide-react";
+import {FileText,LoaderCircle,Plus,X} from "lucide-react";
 import {isBoard} from "../lib/source-selection.mjs";
 import {defaultSearchKeywords,maxSearchKeywordLength,maxSearchKeywords,searchKeywordKey,validateSearchKeywords} from "../lib/search-keywords.mjs";
 import {vacancyKeywordSuggestions} from "../lib/vacancy-keywords.mjs";
@@ -11,6 +11,7 @@ type SearchKeywordSettingsProps={
   settings?:Keyword[];
   sources:Source[];
   jobs:Job[];
+  hasResume:boolean;
   lastRun?:{keywords?:string[];skipReason?:string};
   autoSearch:boolean;
   disabled:boolean;
@@ -19,13 +20,15 @@ type SearchKeywordSettingsProps={
   onSchedule:()=>void;
 };
 
-export default function SearchKeywordSettings({settings=defaultSearchKeywords,sources,jobs,lastRun,autoSearch,disabled,onSave,onSources,onSchedule}:SearchKeywordSettingsProps){
+export default function SearchKeywordSettings({settings=defaultSearchKeywords,sources,jobs,hasResume,lastRun,autoSearch,disabled:busy,onSave,onSources,onSchedule}:SearchKeywordSettingsProps){
   const [draft,setDraft]=useState(settings);
   const [newWord,setNewWord]=useState("");
   const [error,setError]=useState("");
   const [expandedSuggestions,setExpandedSuggestions]=useState(false);
   const [suggestionStatus,setSuggestionStatus]=useState("");
+  const [readingResume,setReadingResume]=useState(false);
   useEffect(()=>setDraft(settings),[settings]);
+  const disabled=busy||readingResume;
   const enabled=settings.filter(item=>item.enabled);
   const active=sources.filter(source=>source.enabled!==false);
   const boards=active.filter(isBoard);
@@ -67,12 +70,41 @@ export default function SearchKeywordSettings({settings=defaultSearchKeywords,so
     }catch(error){setError((error as Error).message);}
   }
 
+  async function pickFromResume(){
+    setReadingResume(true);
+    setError("");
+    setSuggestionStatus("");
+    try{
+      const response=await fetch("/api/workspace",{
+        method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"resumeKeywords"})
+      });
+      if(response.status===401){location.assign("/login");return;}
+      const result=await response.json();
+      if(!response.ok)throw Error(result.error||"Не удалось подобрать слова из резюме.");
+      if(!result.keywords.length){
+        setError(result.state==="unreadable"
+          ?"Для подбора нужен PDF с выделяемым текстом."
+          :"В резюме не найдены основные языки или фреймворки.");
+        return;
+      }
+      setDraft(result.keywords.map((text:string)=>({text,enabled:true})));
+      setSuggestionStatus("Список заполнен из резюме. Проверь слова и сохрани изменения.");
+    }catch(error){setError((error as Error).message);}
+    finally{setReadingResume(false);}
+  }
+
   return <section className="panel keyword-settings" aria-labelledby="keyword-heading">
     <h2 id="keyword-heading">Как ищем вакансии</h2>
     <p className="muted">Поиск по России сохраняет вакансии разработчиков, в которых встречается хотя бы одно включённое слово или фраза.</p>
     <div className="keyword-settings-grid">
       <div>
-        <h3>Ключевые слова</h3>
+        <div className="keyword-list-heading">
+          <h3>Ключевые слова</h3>
+          {hasResume&&<button type="button" className="secondary small" disabled={disabled} onClick={()=>void pickFromResume()}>
+            {readingResume?<LoaderCircle className="spin" size={15}/>:<FileText size={15}/>}
+            {readingResume?"Читаю резюме…":"Подобрать из резюме"}
+          </button>}
+        </div>
         <form className="keyword-add" onSubmit={event=>{event.preventDefault();add();}}>
           <label htmlFor="new-search-keyword">Слово или фраза</label>
           <input id="new-search-keyword" maxLength={maxSearchKeywordLength} value={newWord}
@@ -98,8 +130,8 @@ export default function SearchKeywordSettings({settings=defaultSearchKeywords,so
               </li>;
             })}
           </ul>:<p className="muted">{suggestions.length?"Все найденные технологии уже включены.":"Подсказки появятся, когда найдутся вакансии с технологиями."}</p>}
-          {suggestionStatus&&<p className="keyword-suggestion-status" role="status">{suggestionStatus}</p>}
         </section>
+        {suggestionStatus&&<p className="keyword-suggestion-status" role="status">{suggestionStatus}</p>}
         <form className="keyword-editor" onSubmit={event=>{event.preventDefault();void save();}}>
           {draft.length>0?<ul>
             {draft.map((item,index)=><li key={index}>

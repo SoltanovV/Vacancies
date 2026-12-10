@@ -85,6 +85,8 @@
 .keyword-settings > p { margin: 0 0 20px; }
 .keyword-settings-grid { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 20px; }
 .keyword-settings h3 { margin: 0 0 11px; font-size: 15px; }
+.keyword-list-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 7px; margin-bottom: 11px; }
+.keyword-list-heading h3 { margin: 0; }
 .keyword-add { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 6px 8px; }
 .keyword-add label { grid-column: 1 / -1; margin: 0; color: var(--muted); font-size: 13px; }
 .keyword-add input { padding: 8px 11px; font-size: 14px; }

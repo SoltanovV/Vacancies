@@ -1,7 +1,7 @@
 import {groupVacancies} from "../../../lib/vacancy-records.mjs";
 import {checkOwnerVacancy} from "../../../lib/vacancy-availability";
 import {getViewedJobs, markJobViewed, visitFeed} from "../../../server/feed.mjs";
-import {resumeMatch} from "../../../server/resume-match.mjs";
+import {resumeMatch,resumeSearchKeywords} from "../../../server/resume-match.mjs";
 import {matchJob} from "../../../lib/job-match.mjs";
 import { runtime as env } from "../../../server/storage.mjs";
 
@@ -18,6 +18,44 @@ const json=(data:any,status=200)=>Response.json(data,{status,headers:{"Cache-Con
 async function put(owner:string,kind:string,id:string,data:any){await E.DB.prepare("INSERT INTO records (id,owner,kind,data) VALUES (?,?,?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data WHERE records.owner=excluded.owner").bind(owner+":"+id,owner,kind,JSON.stringify(data)).run();}
 async function rows(owner:string,kind:string){return (await E.DB.prepare("SELECT data FROM records WHERE owner=? AND kind=?").bind(owner,kind).all()).results.map((r:any)=>JSON.parse(r.data));}
 async function get(owner:string,id:string){const r=await E.DB.prepare("SELECT data FROM records WHERE id=? AND owner=?").bind(owner+":"+id,owner).first();return r?JSON.parse(r.data):null;}
+
+function updateProfile(owner:string,patch:Record<string,string>){
+ return E.DB.prepare("INSERT INTO records (id,owner,kind,data) VALUES (?,?,'profile',?) "+
+   "ON CONFLICT(id) DO UPDATE SET data=json_patch(records.data,excluded.data) WHERE records.owner=excluded.owner")
+  .bind(owner+":profile",owner,JSON.stringify(patch));
+}
+
+async function uploadResume(owner:string,file:File){
+ if(file.size>5_000_000||file.size<1||!file.name.toLowerCase().endsWith(".pdf"))throw Error("Загрузите резюме в PDF до 5 МБ.");
+ const contents=Buffer.from(await file.arrayBuffer());
+ if(contents.subarray(0,5).toString()!=="%PDF-")throw Error("Файл не является PDF.");
+ const profileId=owner+":profile";
+ const resumeKey=owner+"/resume/"+crypto.randomUUID()+".pdf";
+ const resumeName=file.name.replace(/[\r\n"\\]/g,"_").slice(0,120);
+ await E.DB.batch([
+  E.DB.prepare("INSERT INTO files (key,content) VALUES (?,?)").bind(resumeKey,contents),
+  E.DB.prepare("DELETE FROM files WHERE key=(SELECT json_extract(data,'$.resumeKey') FROM records WHERE id=? AND owner=?) "+
+    "AND NOT EXISTS (SELECT 1 FROM records WHERE kind='profile' AND id<>? AND json_extract(data,'$.resumeKey')=files.key)")
+   .bind(profileId,owner,profileId),
+  updateProfile(owner,{resumeKey,resumeName})
+ ]);
+
+ if((await savedSearchKeywords(owner))!==undefined)return json({ok:true,message:"Резюме загружено."});
+ const {state,keywords}=await resumeSearchKeywords(owner,{resumeKey});
+ if(!keywords.length)return json({ok:true,message:state==="unreadable"
+  ?"Резюме загружено. Для автоподбора нужен PDF с выделяемым текстом."
+  :"Резюме загружено. Основные технологии в нём не распознаны."});
+
+ const items=validateSearchKeywords(keywords.map(text=>({text,enabled:true})));
+ const seeded=await E.DB.prepare("INSERT INTO records (id,owner,kind,data) "+
+   "SELECT ?,?,'settings',? WHERE EXISTS (SELECT 1 FROM records WHERE id=? AND owner=? AND json_extract(data,'$.resumeKey')=?) "+
+   "ON CONFLICT(id) DO NOTHING")
+  .bind(owner+":search-keywords",owner,JSON.stringify({items}),profileId,owner,resumeKey).run();
+ return json({ok:true,message:seeded.meta.changes
+  ?"Резюме загружено. Ключевые слова поиска: "+keywords.join(" · ")+"."
+  :"Резюме загружено."});
+}
+
 export async function GET(u:{userId:string}){if(!u)return json({error:"Войдите в личный кабинет."},401);try{await ensureSources(u.userId);return json({schedule:{...defaultSchedule,...await get(u.userId,"search-schedule")},searchKeywords:await savedSearchKeywords(u.userId)??defaultSearchKeywords,searchRun:await get(u.userId,"search-run"),scheduler:await get(u.userId,"scheduler-service"),profile:await get(u.userId,"profile")||{},jobs:groupVacancies(await rows(u.userId,"job")),sources:await rows(u.userId,"source"),applications:(await E.DB.prepare("SELECT * FROM applications WHERE owner=? ORDER BY created_at DESC").bind(u.userId).all()).results});}catch{return json({error:"Не удалось загрузить данные. Попробуйте обновить страницу."},503);}}
 export async function POST(request:Request,u:{userId:string}){
  if(!u)return json({error:"Войдите в личный кабинет."},401);
@@ -25,12 +63,14 @@ export async function POST(request:Request,u:{userId:string}){
  try{
   if(Number(request.headers.get("content-length")||0)>8_000_000)throw Error("Слишком большой запрос.");
   if(request.headers.get("content-type")?.includes("multipart/form-data")){
-   const f=await request.formData(),file=f.get("file");if(!(file instanceof File)||file.size>5_000_000||file.size<1||!file.name.toLowerCase().endsWith(".pdf"))throw Error("Загрузите резюме в PDF до 5 МБ.");
-   const buf=await file.arrayBuffer();if(new TextDecoder().decode(buf.slice(0,5))!=="%PDF-")throw Error("Файл не является PDF.");
-   const p=await get(u.userId,"profile")||{},key=u.userId+"/resume/"+crypto.randomUUID()+".pdf";await E.BUCKET.put(key,buf,{httpMetadata:{contentType:"application/pdf"}});const old=p.resumeKey;
-   await put(u.userId,"profile","profile",{...p,resumeKey:key,resumeName:file.name.replace(/[\r\n"\\]/g,"_").slice(0,120)});if(old)await E.BUCKET.delete(old);return json({ok:true});
+   const file=(await request.formData()).get("file");
+   if(!(file instanceof File))throw Error("Загрузите резюме в PDF до 5 МБ.");
+   return await uploadResume(u.userId,file);
   }
   const b=await request.json() as any;
+  if(b.action==="resumeKeywords"){
+   return json(await resumeSearchKeywords(u.userId,await get(u.userId,"profile")));
+  }
   if(b.action==="searchKeywords"){
    const items=validateSearchKeywords(b.items);
    await put(u.userId,"settings","search-keywords",{items});
@@ -61,7 +101,9 @@ export async function POST(request:Request,u:{userId:string}){
    return json({ok:true});
   }
   if(b.action==="profile"){
-   const old=await get(u.userId,"profile")||{};await put(u.userId,"profile","profile",{...old,name:String(b.name||"").slice(0,120),email:String(b.email||"").trim().slice(0,160),level:String(b.level||"any").slice(0,30),city:String(b.city||"").slice(0,120)});return json({ok:true});
+   await updateProfile(u.userId,{name:String(b.name||"").slice(0,120),email:String(b.email||"").trim().slice(0,160),
+    level:String(b.level||"any").slice(0,30),city:String(b.city||"").slice(0,120)}).run();
+   return json({ok:true});
   }
   if(b.action==="discoverCareerSources"){
    const query=typeof b.query==="string"?b.query.trim().slice(0,500):"";
