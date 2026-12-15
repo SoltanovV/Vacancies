@@ -92,7 +92,9 @@ test("manual and scheduled collection use the owner's enabled keywords; an empty
   const queryTerms=[];
   const fixtures=[
     {id:"96db26fe-eeda-4941-b1ba-aadc4fe77a22",title:"Backend developer",skills:["PostgreSQL"]},
-    {id:"c9b6848b-132e-4ab1-b64f-65ad57064fc3",title:".NET разработчик",skills:[".NET"]}
+    {id:"c9b6848b-132e-4ab1-b64f-65ad57064fc3",title:".NET разработчик",skills:[".NET"]},
+    {id:"c9b6848b-132e-4ab1-b64f-65ad57064fc4",title:"PHP-разработчик",skills:["SQL",".NET"]},
+    {id:"c9b6848b-132e-4ab1-b64f-65ad57064fc5",title:"Java-разработчик",skills:["SQL"]}
   ].map(item=>({...item,company:"Пример",published_at:new Date().toISOString(),is_active:true,location:"Россия"}));
   const originalFetch=globalThis.fetch;
   globalThis.fetch=async input=>{
@@ -109,10 +111,12 @@ test("manual and scheduled collection use the owner's enabled keywords; an empty
     assert.deepEqual(manual.run.keywords,["PostgreSQL"]);
     assert.equal(manual.run.added,1);
     assert.deepEqual(db.prepare("SELECT json_extract(data,'$.title') AS title FROM records WHERE kind='job' AND owner=?").all(owner).map(row=>row.title),["Backend developer"]);
-    update.run(JSON.stringify({items:[{text:"PostgreSQL",enabled:false},{text:".NET",enabled:true}]}),owner+":search-keywords");
+    update.run(JSON.stringify({items:[{text:"PostgreSQL",enabled:false},{text:".NET",enabled:true},{text:"SQL",enabled:true}]}),owner+":search-keywords");
     const scheduled=await runCollection(owner,"schedule");
     assert.deepEqual(scheduled.run.keywords,[".NET"]);
     assert.equal(scheduled.run.added,1);
+    assert.equal(scheduled.run.totalJobs,1);
+    assert.equal(scheduled.run.results[0].count,1);
     update.run('{"items":[{"text":".NET","enabled":false}]}',owner+":search-keywords");
     const skipped=await runCollection(owner,"schedule");
     assert.equal(skipped.run.sources,0);

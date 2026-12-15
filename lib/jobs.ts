@@ -42,7 +42,7 @@ export function vacancyLinks(html:string,base:string,keywords?:readonly string[]
 export function plain(s:string){return s.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi," ").replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi," ").replace(/<[^>]+>/g," ").replace(/&nbsp;/g," ").replace(/&amp;/g,"&").replace(/&quot;/g,'"').replace(/&laquo;/g,"«").replace(/&raquo;/g,"»").replace(/&ndash;/g,"–").replace(/&mdash;/g,"—").replace(/&#(?:x([a-f0-9]+)|(\d+));/gi,(_,h,n)=>String.fromCodePoint(Math.min(0x10ffff,parseInt(h||n,h?16:10)))).replace(/\s+/g," ").trim();}
 export function tags(s:string,keywords:readonly string[]=[]){
  const available=["C#",".NET","ASP.NET","SQL","PostgreSQL","Docker","Kubernetes","RabbitMQ","Entity Framework","Unity","WPF"];
- const found=available.filter(t=>s.toLowerCase().includes(t.toLowerCase()));
+ const found=matchingSearchKeywords(s,available);
  for(const keyword of matchingSearchKeywords(s,keywords))if(!found.some(tag=>tag.toLowerCase()===keyword.toLowerCase()))found.push(keyword);
  return found;
 }

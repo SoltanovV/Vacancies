@@ -2,10 +2,10 @@ import {groupVacancies} from "../../../lib/vacancy-records.mjs";
 import {checkOwnerVacancy} from "../../../lib/vacancy-availability";
 import {getViewedJobs, markJobViewed, visitFeed} from "../../../server/feed.mjs";
 import {resumeMatch,resumeSearchKeywords} from "../../../server/resume-match.mjs";
-import {matchJob} from "../../../lib/job-match.mjs";
+import {matchJob,matchesPlan,searchPlan,visibleVacancies} from "../../../lib/job-match.mjs";
 import { runtime as env } from "../../../server/storage.mjs";
 
-import { hash, Job, matchesJobTechnology, parseJob, plain, safeUrl, tags } from "../../../lib/jobs";
+import { hash, Job, parseJob, plain, safeUrl, tags } from "../../../lib/jobs";
 import { ensureSources, runCollection, savedSearchKeywords, saveJobs, scanSource } from "../../../lib/collector";
 import { defaultSchedule, validateSchedule } from "../../../lib/schedule";
 import { discoverCareerSources } from "../../../lib/career-discovery";
@@ -56,7 +56,9 @@ async function uploadResume(owner:string,file:File){
   :"Резюме загружено."});
 }
 
-export async function GET(u:{userId:string}){if(!u)return json({error:"Войдите в личный кабинет."},401);try{await ensureSources(u.userId);return json({schedule:{...defaultSchedule,...await get(u.userId,"search-schedule")},searchKeywords:await savedSearchKeywords(u.userId)??defaultSearchKeywords,searchRun:await get(u.userId,"search-run"),scheduler:await get(u.userId,"scheduler-service"),profile:await get(u.userId,"profile")||{},jobs:groupVacancies(await rows(u.userId,"job")),sources:await rows(u.userId,"source"),applications:(await E.DB.prepare("SELECT * FROM applications WHERE owner=? ORDER BY created_at DESC").bind(u.userId).all()).results});}catch{return json({error:"Не удалось загрузить данные. Попробуйте обновить страницу."},503);}}
+export async function GET(u:{userId:string}){if(!u)return json({error:"Войдите в личный кабинет."},401);try{await ensureSources(u.userId);const searchKeywords=await savedSearchKeywords(u.userId)??defaultSearchKeywords;
+ const jobs=visibleVacancies(groupVacancies(await rows(u.userId,"job")),searchPlan(enabledSearchKeywords(searchKeywords)));
+ return json({schedule:{...defaultSchedule,...await get(u.userId,"search-schedule")},searchKeywords,searchRun:await get(u.userId,"search-run"),scheduler:await get(u.userId,"scheduler-service"),profile:await get(u.userId,"profile")||{},jobs,sources:await rows(u.userId,"source"),applications:(await E.DB.prepare("SELECT * FROM applications WHERE owner=? ORDER BY created_at DESC").bind(u.userId).all()).results});}catch{return json({error:"Не удалось загрузить данные. Попробуйте обновить страницу."},503);}}
 export async function POST(request:Request,u:{userId:string}){
  if(!u)return json({error:"Войдите в личный кабинет."},401);
  if(request.headers.get("origin")!==new URL(request.url).origin)return json({error:"Недопустимый источник запроса."},403);
@@ -83,10 +85,14 @@ export async function POST(request:Request,u:{userId:string}){
   }
   if(b.action==="visitFeed"){
    const owner=u.userId;
-   const ranking=await resumeMatch(owner,await get(owner,"profile"));
-   const feed=visitFeed(owner);
-   const scores=ranking.state==="ready"
-    ? feed.jobs.map(job=>[job.id,matchJob(job,ranking.skills)])
+   const profile=await get(owner,"profile");
+   const [ranking,primary,settings]=await Promise.all([
+    resumeMatch(owner,profile),resumeSearchKeywords(owner,profile),savedSearchKeywords(owner)
+   ]);
+   const plan=searchPlan(enabledSearchKeywords(settings));
+   const feed=visitFeed(owner,Date.now(),plan);
+   const scores=ranking.state==="ready"||plan.optional.length
+    ? feed.jobs.map(job=>[job.id,matchJob(job,ranking.skills,primary.keywords,plan.optional)])
     : [];
    const viewed=new Set(getViewedJobs(owner));
    const viewedIds=feed.jobs.filter(job=>job.memberIds.some(id=>viewed.has(id))).map(job=>job.id);
@@ -130,7 +136,11 @@ export async function POST(request:Request,u:{userId:string}){
    return json({ok:true,message:"Сайт добавлен в автопоиск."});
   }
   if(b.action==="deleteSource"){await E.DB.prepare("DELETE FROM records WHERE id=? AND owner=? AND kind='source'").bind(u.userId+":"+b.id,u.userId).run();return json({ok:true});}
-  if(b.action==="import"){const keywords=enabledSearchKeywords(await savedSearchKeywords(u.userId));const j=await parseJob(String(b.url),String(b.company||""),undefined,keywords?.length?keywords:undefined);await saveJobs(u.userId,[j]);return json({ok:true,message:"Вакансия добавлена. Отклик доступен на странице источника."});}
+  if(b.action==="import"){const keywords=enabledSearchKeywords(await savedSearchKeywords(u.userId));
+   const plan=searchPlan(keywords);
+   const j=await parseJob(String(b.url),String(b.company||""),undefined,keywords?.length?plan.required:undefined);
+   if(plan.required.length&&!matchesPlan(j,plan))throw Error("Вакансия не подходит под выбранные технологии.");
+   await saveJobs(u.userId,[j]);return json({ok:true,message:"Вакансия добавлена. Отклик доступен на странице источника."});}
   if(b.action==="scan"){const source=await get(u.userId,String(b.id));if(!source?.url)throw Error("Источник не найден.");const result=await scanSource(u.userId,source);return json({ok:true,result,message:`${result.name}: найдено ${result.count}, новых ${result.added}. ${result.error}`});}
   if(b.action==="searchCompanies")return json(await runCollection(u.userId,"manual","companies"));
   if(b.action==="searchBoards")return json(await runCollection(u.userId,"manual","boards"));
@@ -140,13 +150,16 @@ export async function POST(request:Request,u:{userId:string}){
   if(b.action==="search"){
    const keywords=enabledSearchKeywords(await savedSearchKeywords(u.userId));
    if(keywords?.length===0)return json({ok:true,message:"Поиск пропущен. Включи хотя бы одно ключевое слово в настройках."});
-   const expression=keywords?keywords.map(word=>'"'+word+'"').join(" OR "):"C# OR .NET";
+   const plan=searchPlan(keywords);
+   const expression=keywords?plan.required.map(word=>'"'+word+'"').join(" OR "):"C# OR .NET";
    const q=new URLSearchParams({text:expression,area:"113",per_page:"30",order_by:"publication_time",search_field:"name"});
    if(["noExperience","between1And3","between3And6","moreThan6"].includes(b.experience))q.set("experience",b.experience);
    if(b.remote)q.set("schedule","remote");
    const headers:Record<string,string>={"HH-User-Agent":"PersonalDotnetJobFinder/1.0"};if(E.HH_ACCESS_TOKEN)headers.Authorization="Bearer "+E.HH_ACCESS_TOKEN;
    const r=await fetch("https://api.hh.ru/vacancies?"+q,{headers,signal:AbortSignal.timeout(15000)});if(!r.ok)throw Error("Поиск hh.ru сейчас недоступен ("+r.status+"). Используйте поиск по сайтам компаний; для hh.ru может потребоваться подключение API.");const payload=await r.json() as any;let added=0;
-   for(const v of payload.items||[]){if(keywords&&!matchesJobTechnology(plain(v.name+" "+(v.snippet?.requirement||"")+" "+(v.snippet?.responsibility||"")),keywords))continue;const id=await hash(v.alternate_url);if(await get(u.userId,id))continue;const sal=v.salary;const j:Job={id,title:v.name,company:v.employer?.name||"Компания",url:v.alternate_url,location:v.area?.name||"Россия",salary:sal?`${sal.from?"от "+Number(sal.from).toLocaleString("ru-RU"):""}${sal.to?" до "+Number(sal.to).toLocaleString("ru-RU"):""} ${sal.currency==="RUR"?"₽":sal.currency}`:"Зарплата не указана",tags:tags(v.name+" "+(v.snippet?.requirement||""),keywords),email:v.contacts?.email||"",description:plain((v.snippet?.requirement||"")+" "+(v.snippet?.responsibility||"")),source:"hh.ru",status:"new",foundAt:new Date().toISOString(),remote:v.schedule?.id==="remote"};await put(u.userId,"job",id,j);added++;}return json({ok:true,message:`Найдено на hh.ru: ${payload.found}. Добавлено новых: ${added}.`});
+   for(const v of payload.items||[]){const id=await hash(v.alternate_url);if(await get(u.userId,id))continue;const sal=v.salary;const j:Job={id,title:v.name,company:v.employer?.name||"Компания",url:v.alternate_url,location:v.area?.name||"Россия",salary:sal?`${sal.from?"от "+Number(sal.from).toLocaleString("ru-RU"):""}${sal.to?" до "+Number(sal.to).toLocaleString("ru-RU"):""} ${sal.currency==="RUR"?"₽":sal.currency}`:"Зарплата не указана",tags:tags(v.name+" "+(v.snippet?.requirement||""),keywords),email:v.contacts?.email||"",description:plain((v.snippet?.requirement||"")+" "+(v.snippet?.responsibility||"")),source:"hh.ru",status:"new",foundAt:new Date().toISOString(),remote:v.schedule?.id==="remote"};
+    if(!matchesPlan(j,plan))continue;
+    await put(u.userId,"job",id,j);added++;}return json({ok:true,message:`Найдено на hh.ru: ${payload.found}. Добавлено новых: ${added}.`});
   }
   throw Error("Неизвестное действие.");
  }catch(e){return json({error:(e as Error).message||"Не удалось выполнить действие."},400);}

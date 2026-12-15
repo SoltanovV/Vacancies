@@ -8,7 +8,8 @@ import { get, put, rows, runtime } from "./store";
 import { isBoard, selectSources } from "./source-selection.mjs";
 import {careerSitemap,linkedJobs,structuredCareerJobs} from "./career-pages";
 import {postingUrl} from "./vacancy-records.mjs";
-import {defaultSearchKeywords,enabledSearchKeywords,extraSearchTerms} from "./search-keywords.mjs";
+import {enabledSearchKeywords,extraSearchTerms} from "./search-keywords.mjs";
+import {matchesPlan,searchPlan} from "./job-match.mjs";
 export const baseSources=[
  {name:"Хабр Карьера · .NET",url:"https://career.habr.com/vacancies/skills/net",kind:"board"},
  {name:"Хабр Карьера · C#",url:"https://career.habr.com/vacancies/programmist_c_sharp",kind:"board"},
@@ -143,7 +144,9 @@ function habrKeywordIsEnabled(raw:string,keywords?:readonly string[]){
 type SourceSearchOptions={keywords?:readonly string[];habrTerms?:readonly string[];extraRussia?:boolean};
 
 export async function scanSource(owner:string,source:any,options?:SourceSearchOptions){
- const keywords=options?options.keywords:enabledSearchKeywords(await savedSearchKeywords(owner));
+ const configured=options?options.keywords:enabledSearchKeywords(await savedSearchKeywords(owner));
+ const plan=searchPlan(configured);
+ const keywords=configured?plan.required:undefined;
  if(keywords?.length===0)return {name:source.name,status:"empty",count:0,added:0,error:"Все ключевые слова отключены."};
  const failed=(reason:any)=>reason?.code!=="VACANCY_KEYWORDS_MISMATCH";
  const started=Date.now();let count=0;let added=0;let detailsFailed=0;
@@ -211,6 +214,7 @@ export async function scanSource(owner:string,source:any,options?:SourceSearchOp
   }
   }
   if(!isBoard(source))jobs=jobs.filter(job=>!isBoard(job));
+  jobs=jobs.filter(job=>matchesPlan(job,plan));
   count=new Set(jobs.map(j=>j.id)).size;added=await saveJobs(owner,jobs,new Date(started).toISOString());
   const error=warning||(detailsFailed?`Не удалось разобрать страниц: ${detailsFailed}`:"");
   const status=error?(count?"partial":"error"):count?"ok":"empty";
@@ -223,8 +227,10 @@ export async function runCollection(owner:string,trigger="manual",scope:"all"|"c
  if(!lock.meta.changes)return {ok:false,running:true,message:"Поиск уже выполняется. Дождитесь завершения."};
  const results:any[]=[];const run:any={id:runId,trigger,scope,startedAt:now,status:"running",sources:0,added:0,companies:0,results:[]};await put(owner,"search-run","search-run",run);
  try{
-  const keywords=enabledSearchKeywords(await savedSearchKeywords(owner));
-  run.keywords=keywords??enabledSearchKeywords(defaultSearchKeywords);
+  const configured=enabledSearchKeywords(await savedSearchKeywords(owner));
+  const plan=searchPlan(configured);
+  const keywords=configured?plan.required:undefined;
+  run.keywords=plan.required;
   if(keywords?.length===0){
    Object.assign(run,{status:"completed",finishedAt:new Date().toISOString(),skipReason:"Все ключевые слова отключены."});
    await put(owner,"search-run","search-run",run);
@@ -241,7 +247,7 @@ export async function runCollection(owner:string,trigger="manual",scope:"all"|"c
    const batch=await Promise.all(sources.slice(i,i+2).map((s:any)=>scanSource(owner,s,{keywords,habrTerms:s.id===carrier?.id?habrTerms:undefined,extraRussia})));
    results.push(...batch);run.results=results;run.sources=results.length;run.added=results.reduce((n,r)=>n+r.added,0);await put(owner,"search-run","search-run",run);
   }
-  const all=groupVacancies(await rows(owner,"job")).filter(job=>job.status!=="hidden"&&job.availability!=="closed");
+  const all=groupVacancies(await rows(owner,"job")).filter(job=>job.status!=="hidden"&&job.availability!=="closed"&&matchesPlan(job,plan));
   const key=(j:any)=>String(j.company).trim().toLowerCase();
   run.companies=new Set(all.map(key)).size;run.totalJobs=all.length;run.companiesWithEmail=new Set(all.filter((j:any)=>j.email).map(key)).size;run.finishedAt=new Date().toISOString();run.status=results.some(r=>r.status==="error"||r.status==="partial")?"partial":"completed";await put(owner,"search-run","search-run",run);
   return {ok:true,run,message:`Проверено источников: ${results.length}. Новых вакансий: ${run.added}. Компаний в списке: ${run.companies}.`+(run.status==="partial"?" Есть недоступные страницы — подробности в разделе «Сайты компаний».":"")};

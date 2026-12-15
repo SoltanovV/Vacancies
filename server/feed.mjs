@@ -1,9 +1,10 @@
 import {db} from "./storage.mjs";
 import {groupVacancies} from "../lib/vacancy-records.mjs";
+import {visibleVacancies} from "../lib/job-match.mjs";
 
 const visitGap = 30 * 60 * 1000;
 
-export function visitFeed(owner, now = Date.now()) {
+export function visitFeed(owner, now = Date.now(), plan) {
   db.exec("BEGIN IMMEDIATE");
   try {
     const key = owner + ":feed-visit";
@@ -11,7 +12,8 @@ export function visitFeed(owner, now = Date.now()) {
     const previous = saved && JSON.parse(saved.data);
     const jobs = db.prepare("SELECT data FROM records WHERE owner=? AND kind='job'").all(owner).map(row => JSON.parse(row.data));
     const snapshot = jobs.map(job => job.id);
-    const cards = groupVacancies(jobs);
+    const groups = groupVacancies(jobs);
+    const cards = plan ? visibleVacancies(groups,plan) : groups;
     let baseline = previous?.baseline ?? snapshot;
     if (previous && now - previous.lastVisit >= visitGap) baseline = previous.snapshot;
     const known = new Set(baseline);

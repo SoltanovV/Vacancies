@@ -20,7 +20,7 @@ const titles:Record<string,string>={jobs:"Найдём твою следующу
 const vacanciesPerPage=20;
 const wideVacancyView="(min-width: 1080px)";
 
-type MatchScore={percent:number|null;matched:string[];missing:string[]};
+type MatchScore={percent:number|null;matched:string[];missing:string[];aligned:string[];preferred:string[]};
 type FeedRanking={freshIds:string[];firstVisit:boolean;scores:[string,MatchScore][];matchState:string};
 
 function initialTab(){
@@ -167,6 +167,8 @@ export default function Dashboard(){
        onClick={()=>action({action:"checkVacancy",id:activeJob.verificationId??activeJob.id},"Проверяю статус вакансии")}>Проверить статус</button>}
    </div>
    {selectedMatch?.percent!=null&&<section className="match-detail"><strong>{selectedMatch.percent}% совпадение с резюме</strong>
+     <p>{selectedMatch.aligned.length?"Совпадение по основному стеку — "+selectedMatch.aligned.join(", ")+".":"Совпадение по основному стеку не подтверждено."} У технологий в названии вакансии самый большой вес.</p>
+     {selectedMatch.preferred.length>0&&<p>Дополнительные слова поиска: {selectedMatch.preferred.join(", ")}</p>}
      {selectedMatch.matched.length>0&&<p>Есть в резюме: {selectedMatch.matched.join(", ")}</p>}
      {selectedMatch.missing.length>0&&<p>Не найдено в резюме: {selectedMatch.missing.join(", ")}</p>}
    </section>}

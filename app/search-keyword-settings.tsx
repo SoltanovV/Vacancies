@@ -3,6 +3,7 @@ import {FileText,LoaderCircle,Plus,X} from "lucide-react";
 import {isBoard} from "../lib/source-selection.mjs";
 import {defaultSearchKeywords,maxSearchKeywordLength,maxSearchKeywords,searchKeywordKey,validateSearchKeywords} from "../lib/search-keywords.mjs";
 import {vacancyKeywordSuggestions} from "../lib/vacancy-keywords.mjs";
+import {searchPlan} from "../lib/job-match.mjs";
 import type {Job} from "../lib/jobs";
 
 type Keyword={text:string;enabled:boolean};
@@ -30,6 +31,7 @@ export default function SearchKeywordSettings({settings=defaultSearchKeywords,so
   useEffect(()=>setDraft(settings),[settings]);
   const disabled=busy||readingResume;
   const enabled=settings.filter(item=>item.enabled);
+  const plan=searchPlan(enabled.map(item=>item.text));
   const active=sources.filter(source=>source.enabled!==false);
   const boards=active.filter(isBoard);
   const changed=JSON.stringify(draft)!==JSON.stringify(settings);
@@ -95,7 +97,7 @@ export default function SearchKeywordSettings({settings=defaultSearchKeywords,so
 
   return <section className="panel keyword-settings" aria-labelledby="keyword-heading">
     <h2 id="keyword-heading">Как ищем вакансии</h2>
-    <p className="muted">Поиск по России сохраняет вакансии разработчиков, в которых встречается хотя бы одно включённое слово или фраза.</p>
+    <p className="muted">Ищем вакансии по России. Если в названии указан другой стек, одного упоминания нужной технологии в описании недостаточно. Если оставить только дополнительные слова, поиск пойдёт по любому из них.</p>
     <div className="keyword-settings-grid">
       <div>
         <div className="keyword-list-heading">
@@ -155,8 +157,19 @@ export default function SearchKeywordSettings({settings=defaultSearchKeywords,so
       </div>
       <div className="keyword-method">
         <h3>Действующий поиск</h3>
-        <p>{enabled.length?enabled.map(item=>item.text).join(" · "):"Все слова отключены. Ручной поиск и автопоиск на паузе."}</p>
+        {!enabled.length&&<p>Все слова отключены. Ручной поиск и автопоиск на паузе.</p>}
         <dl>
+          {enabled.length>0&&<>
+            <dt>{plan.groups.size?"Основной стек":"Слова поиска"} · нужно хотя бы одно совпадение</dt>
+            <dd>{plan.required.join(" · ")}</dd>
+            {plan.optional.length>0&&<>
+              <dt>Дополнительные слова</dt>
+              <dd>{plan.optional.join(" · ")}</dd>
+              <dd>При равном проценте выше будут вакансии, где встречается больше этих слов.</dd>
+            </>}
+            <dt>Совпадение с резюме</dt>
+            <dd>До 70 баллов за основной стек и до 30 за остальные навыки. Без совпадения по стеку можно получить до 25 баллов.</dd>
+          </>}
           <dt>Сайты компаний · {active.length-boards.length}</dt>
           <dd>Просматриваем карьерные страницы, заголовки и доступные описания.</dd>
           <dt>Агрегаторы · {boards.length}</dt>
