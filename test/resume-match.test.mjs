@@ -7,7 +7,7 @@ import {join} from "node:path";
 import {primaryResumeKeywords} from "../lib/resume-keywords.mjs";
 process.env.DATA_DIR=mkdtempSync(join(tmpdir(),"otklik-resume-"));
 const {db}=await import("../server/storage.mjs");
-const {resumeMatch,resumeSearchKeywords}=await import("../server/resume-match.mjs");
+const {resumeMatch,resumeSearchKeywords,resumeKeywordDraft}=await import("../server/resume-match.mjs");
 
 function pdf(text) {
   const stream="BT /F1 14 Tf 50 700 Td ("+text+") Tj ET\n";
@@ -46,6 +46,11 @@ test("ranking reads existing PDF files and recomputes when a new one is uploaded
   assert.deepEqual(await resumeSearchKeywords("alice",{resumeKey:"second/resume.pdf"}),{
     state:"ready",keywords:["Java"]
   });
+  assert.deepEqual((await resumeKeywordDraft("alice",{resumeKey:"legacy/resume.pdf"})).items,[
+    {text:"C#",enabled:true,group:"primary"},
+    {text:".NET",enabled:true,group:"primary"},
+    {text:"PostgreSQL",enabled:true,group:"secondary"}
+  ]);
   assert.deepEqual(resumeMatch("bob",{}),{state:"missing",skills:[]});
 });
 

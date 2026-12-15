@@ -2,7 +2,7 @@ import {isBoard} from "./source-selection.mjs";
 import {postingUrl} from "./vacancy-records.mjs";
 import {hasClosedNotice} from "./vacancy-closure.mjs";
 import { fetchPublicPage } from "../server/public-page";
-import {isDeveloperTitle,matchingSearchKeywords} from "./search-keywords.mjs";
+import {isDeveloperTitle,matchingSearchKeywords,normalizeSearchKeyword} from "./search-keywords.mjs";
 export type Job = {id:string;title:string;company:string;url:string;location:string;salary:string;tags:string[];email:string;description:string;source:string;status:string;foundAt:string;remote:boolean;emailCandidates?:string[];lastSeenAt?:string;checkedAt?:string;availability?:"open"|"closed"|"unverified";pageKind?:"detail"|"listing";originUrl?:string;referenceUrl?:string;aggregatorUrl?:string;aggregatorSource?:string;employerProfileUrl?:string;memberIds?:string[];verificationId?:string;alternateLinks?:{url:string;source:string}[]};
 export const emailPattern = /[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?)+/g;
 export const dotnet = /[cс]\s*#|csharp|c-sharp|\.net\b|dotnet|asp\.net/i;
@@ -40,10 +40,15 @@ export function vacancyLinks(html:string,base:string,keywords?:readonly string[]
  return [...new Set([...links,...[...optional].slice(0,8)])];
 }
 export function plain(s:string){return s.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi," ").replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi," ").replace(/<[^>]+>/g," ").replace(/&nbsp;/g," ").replace(/&amp;/g,"&").replace(/&quot;/g,'"').replace(/&laquo;/g,"«").replace(/&raquo;/g,"»").replace(/&ndash;/g,"–").replace(/&mdash;/g,"—").replace(/&#(?:x([a-f0-9]+)|(\d+));/gi,(_,h,n)=>String.fromCodePoint(Math.min(0x10ffff,parseInt(h||n,h?16:10)))).replace(/\s+/g," ").trim();}
-export function tags(s:string,keywords:readonly string[]=[]){
+export function tags(s:string,keywords:readonly string[]=[],sourceSkills:readonly string[]=[]){
  const available=["C#",".NET","ASP.NET","SQL","PostgreSQL","Docker","Kubernetes","RabbitMQ","Entity Framework","Unity","WPF"];
  const found=matchingSearchKeywords(s,available);
  for(const keyword of matchingSearchKeywords(s,keywords))if(!found.some(tag=>tag.toLowerCase()===keyword.toLowerCase()))found.push(keyword);
+ // A board may supply additional technologies only in its structured skills.
+ for(const raw of sourceSkills.slice(0,50)){
+  const skill=normalizeSearchKeyword(raw);
+  if(skill&&!found.some(tag=>tag.toLowerCase()===skill.toLowerCase()))found.push(skill);
+ }
  return found;
 }
 export async function hash(s:string){return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(s)))).map(x=>x.toString(16).padStart(2,"0")).join("").slice(0,32);}

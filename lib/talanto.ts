@@ -63,7 +63,7 @@ export async function talantoJob(item: Detail,keywords?:readonly string[]): Prom
     : "Зарплата не указана";
   return {id:await hash(identity), url, title:item.title, company:item.company!.trim(), source:"Talanto", originUrl, aggregatorUrl:detailUrl, aggregatorSource:"Talanto",
     location:item.location || "Россия", description:plain(item.description || item.title).slice(0,14000),
-    tags:tags([item.title,...item.skills || [],...(keywords?[plain(item.description??"")]:[])].join(" "),keywords), email:emails.length === 1 ? emails[0] : "", emailCandidates:emails,
+    tags:tags([item.title,...item.skills || [],...(keywords?[plain(item.description??"")]:[])].join(" "),keywords,item.skills), email:emails.length === 1 ? emails[0] : "", emailCandidates:emails,
     salary, status:"new", remote:item.remote_type === "remote", foundAt:new Date().toISOString()};
 }
 export async function talantoDiscoveryJobs(skill:string,signal:AbortSignal){

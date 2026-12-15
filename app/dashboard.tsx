@@ -1,5 +1,5 @@
 "use client";
-import { compareJobs } from "../lib/job-match.mjs";
+import { compareJobs,searchPlan } from "../lib/job-match.mjs";
 import { isBoard } from "../lib/source-selection.mjs";
 import {getApplicationLink,isBoardJob,postingUrl} from "../lib/vacancy-records.mjs";
 import { useEffect, useRef, useState } from "react";
@@ -8,7 +8,7 @@ import Companies from "./companies";
 import CareerSourceSearch from "./career-source-search";
 import VacancyStats from "./vacancy-stats";
 import SearchKeywordSettings from "./search-keyword-settings";
-import {defaultSearchKeywords} from "../lib/search-keywords.mjs";
+
 import SearchSchedule from "./search-schedule";
 import VacancyPagination from "./vacancy-pagination";
 import AppearanceControls, {readAppearance,setAppearance} from "./appearance";
@@ -111,7 +111,7 @@ export default function Dashboard(){
  useEffect(()=>{const on=(e:KeyboardEvent)=>{if(e.key==="Escape"){setModal("");setSelected(null);}};window.addEventListener("keydown",on);return()=>window.removeEventListener("keydown",on);},[]);
  async function action(payload:any,label="Сохраняю",body?:FormData){setBusy(label);setError("");setNotice("");try{const r=await fetch("/api/workspace",{method:"POST",headers:body?{}:{"Content-Type":"application/json"},body:body||JSON.stringify(payload)}),d:any=await r.json();if(!r.ok)throw Error(d.error||"Не удалось выполнить действие");await load();if(tab==="jobs")await refreshFeed();setNotice(d.message||"Сохранено");return true;}catch(e){setError((e as Error).message);return false;}finally{setBusy("");}}
  const jobs:Job[]=data.jobs;
- const enabledKeywords=(data.searchKeywords??defaultSearchKeywords).filter((item:{enabled:boolean})=>item.enabled);
+ const keywordPlan=searchPlan(data.searchKeywords);
  const activeJobs=jobs.filter(j=>j.availability!=="closed");
  const archives=jobs.filter(j=>j.availability==="closed"&&j.status!=="hidden");
  const activeJob=selected&&(jobs.find(j=>j.id===selected.id||j.memberIds?.includes(selected.id))??selected);
@@ -229,7 +229,7 @@ export default function Dashboard(){
    {tab==="schedule"&&<SearchSchedule config={data.schedule} scheduler={data.scheduler} run={data.searchRun} busy={disabled} onSave={action} onSearch={()=>action({action:"searchAll"},"Проверяю все источники")}/>}
    {tab==="tracker"&&<section className="panel"><div className="section-title"><h2>История отправки <span>{data.applications.length}</span></h2><button className="secondary" onClick={download}><Download size={16}/>Экспорт данных</button></div>{data.applications.length===0?<div className="empty compact"><Send size={42}/><h3>История отправки пуста</h3><p>Здесь собраны письма, которые раньше отправлялись из кабинета.</p><button className="primary" onClick={()=>setTab("jobs")}>Перейти к вакансиям</button></div>:<div className="table-wrap"><table><thead><tr><th>Компания / вакансия</th><th>Получатель</th><th>Дата</th><th>Результат</th></tr></thead><tbody>{data.applications.map((a:any)=>{const d=JSON.parse(a.data);return <tr key={a.id}><td><strong>{d.company}</strong><small>{d.title}</small></td><td>{a.recipient}</td><td>{new Date(a.created_at).toLocaleString("ru-RU")}</td><td><span className={a.status==="sent"?"badge green":"badge"}>{({sent:"Принято Gmail",sending:"Отправка начата",unknown:"Нужна проверка Gmail",error:"Ошибка отправки"} as any)[a.status]||a.status}</span></td></tr>;})}</tbody></table></div>}</section>}
    {tab==="settings"&&<div className="form-grid settings-grid">
-    <SearchKeywordSettings settings={data.searchKeywords} sources={data.sources} jobs={jobs} hasResume={Boolean(profile.resumeName)} lastRun={data.searchRun} autoSearch={data.schedule?.enabled!==false} disabled={disabled||!loaded}
+    <SearchKeywordSettings hasSaved={data.hasSavedKeywords} settings={data.searchKeywords} sources={data.sources} jobs={jobs} hasResume={Boolean(profile.resumeName)} lastRun={data.searchRun} autoSearch={data.schedule?.enabled!==false} disabled={disabled||!loaded}
      onSave={items=>action({action:"searchKeywords",items})} onSources={()=>setTab("sources")} onSchedule={()=>setTab("schedule")}/>
     <AppearanceControls layout={appearance.layout} palette={appearance.palette} theme={appearance.theme} changeLayout={changeLayout} changePalette={changePalette} changeTheme={changeTheme}/>
     <section className="panel"><h2>Мой аккаунт</h2><a className="secondary" href="/account">Управление аккаунтом</a></section>
@@ -238,7 +238,7 @@ export default function Dashboard(){
 
   </main></div>
   {(modal||selected&&!inlineJob)&&<div className="modal-backdrop" onClick={()=>{if(!busy){setModal("");setSelected(null);}}}><section role="dialog" aria-modal="true" aria-label={selected&&!inlineJob?selected.title:modal==="filters"?"Параметры поиска":"Добавить ссылку"} className="modal" onClick={e=>e.stopPropagation()}><button className="close-modal" aria-label="Закрыть" onClick={()=>{setModal("");setSelected(null);}}><X size={21}/></button>
-   {selected&&!inlineJob?jobDetails:modal==="filters"?<><h2>Параметры поиска</h2><p className="muted">Страна поиска — Россия.</p><p>{enabledKeywords.length?enabledKeywords.map((item:{text:string})=>item.text).join(" · "):"Все ключевые слова отключены."}</p><button type="button" className="secondary small" onClick={()=>{setModal("");setTab("settings");}}>Настроить ключевые слова</button><label className="check-label"><input type="checkbox" checked={remote} onChange={e=>setRemote(e.target.checked)}/> Только удалённая работа</label><button className="primary" onClick={()=>setModal("")}>Применить</button></>:<><h2>{modal==="source"?"Добавить сайт компании":"Добавить вакансию"}</h2><p className="muted">{modal==="source"?"Укажи адрес карьерного раздела компании.":"Укажи прямую ссылку на вакансию. Сайт загрузит её описание."}</p><form onSubmit={async e=>{e.preventDefault();if(await action({action:modal==="source"?"source":"import",url,name:company,company},"Проверяю ссылку"))setModal("");}}><label>Название компании<input value={company} onChange={e=>setCompany(e.target.value)} placeholder="Например, название работодателя"/></label><label>Ссылка на страницу<input autoFocus type="url" required value={url} onChange={e=>setUrl(e.target.value)} placeholder="https://company.ru/career"/></label><button className="primary" disabled={disabled}><Plus size={17}/>Добавить</button></form></>}
+   {selected&&!inlineJob?jobDetails:modal==="filters"?<><h2>Параметры поиска</h2><p className="muted">Страна поиска — Россия.</p><p>{keywordPlan.required.length?"Основной стек — "+keywordPlan.required.join(" · "):"Поиск на паузе. Включи слово в основном стеке."}</p>{keywordPlan.optional.length>0&&<p>Дополнительные навыки — {keywordPlan.optional.join(" · ")}</p>}<button type="button" className="secondary small" onClick={()=>{setModal("");setTab("settings");}}>Настроить ключевые слова</button><label className="check-label"><input type="checkbox" checked={remote} onChange={e=>setRemote(e.target.checked)}/> Только удалённая работа</label><button className="primary" onClick={()=>setModal("")}>Применить</button></>:<><h2>{modal==="source"?"Добавить сайт компании":"Добавить вакансию"}</h2><p className="muted">{modal==="source"?"Укажи адрес карьерного раздела компании.":"Укажи прямую ссылку на вакансию. Сайт загрузит её описание."}</p><form onSubmit={async e=>{e.preventDefault();if(await action({action:modal==="source"?"source":"import",url,name:company,company},"Проверяю ссылку"))setModal("");}}><label>Название компании<input value={company} onChange={e=>setCompany(e.target.value)} placeholder="Например, название работодателя"/></label><label>Ссылка на страницу<input autoFocus type="url" required value={url} onChange={e=>setUrl(e.target.value)} placeholder="https://company.ru/career"/></label><button className="primary" disabled={disabled}><Plus size={17}/>Добавить</button></form></>}
   </section></div>}
  </div>;
 }

@@ -1,8 +1,8 @@
 import {groupVacancies} from "../../../lib/vacancy-records.mjs";
 import {checkOwnerVacancy} from "../../../lib/vacancy-availability";
 import {getViewedJobs, markJobViewed, visitFeed} from "../../../server/feed.mjs";
-import {resumeMatch,resumeSearchKeywords} from "../../../server/resume-match.mjs";
-import {matchJob,matchesPlan,searchPlan,visibleVacancies} from "../../../lib/job-match.mjs";
+import {resumeMatch,resumeSearchKeywords,resumeKeywordDraft} from "../../../server/resume-match.mjs";
+import {groupedKeywords,matchJob,matchesPlan,searchPlan,visibleVacancies} from "../../../lib/job-match.mjs";
 import { runtime as env } from "../../../server/storage.mjs";
 
 import { hash, Job, parseJob, plain, safeUrl, tags } from "../../../lib/jobs";
@@ -10,7 +10,7 @@ import { ensureSources, runCollection, savedSearchKeywords, saveJobs, scanSource
 import { defaultSchedule, validateSchedule } from "../../../lib/schedule";
 import { discoverCareerSources } from "../../../lib/career-discovery";
 import { careerKey, careerUrl } from "../../../lib/career-pages";
-import {defaultSearchKeywords,enabledSearchKeywords,validateSearchKeywords} from "../../../lib/search-keywords.mjs";
+import {validateSearchKeywords} from "../../../lib/search-keywords.mjs";
 const E=env as any;
 const careerSearches=new Set<string>();
 export const dynamic="force-dynamic";
@@ -41,24 +41,27 @@ async function uploadResume(owner:string,file:File){
  ]);
 
  if((await savedSearchKeywords(owner))!==undefined)return json({ok:true,message:"Резюме загружено."});
- const {state,keywords}=await resumeSearchKeywords(owner,{resumeKey});
+ const {state,items}=await resumeKeywordDraft(owner,{resumeKey});
+ const keywords=searchPlan(items).required;
  if(!keywords.length)return json({ok:true,message:state==="unreadable"
   ?"Резюме загружено. Для автоподбора нужен PDF с выделяемым текстом."
   :"Резюме загружено. Основные технологии в нём не распознаны."});
 
- const items=validateSearchKeywords(keywords.map(text=>({text,enabled:true})));
+ validateSearchKeywords(items);
  const seeded=await E.DB.prepare("INSERT INTO records (id,owner,kind,data) "+
    "SELECT ?,?,'settings',? WHERE EXISTS (SELECT 1 FROM records WHERE id=? AND owner=? AND json_extract(data,'$.resumeKey')=?) "+
    "ON CONFLICT(id) DO NOTHING")
   .bind(owner+":search-keywords",owner,JSON.stringify({items}),profileId,owner,resumeKey).run();
  return json({ok:true,message:seeded.meta.changes
-  ?"Резюме загружено. Ключевые слова поиска: "+keywords.join(" · ")+"."
+  ?"Резюме загружено. Основной стек — "+keywords.join(" · ")+". Дополнительных навыков — "+(items.length-keywords.length)+"."
   :"Резюме загружено."});
 }
 
-export async function GET(u:{userId:string}){if(!u)return json({error:"Войдите в личный кабинет."},401);try{await ensureSources(u.userId);const searchKeywords=await savedSearchKeywords(u.userId)??defaultSearchKeywords;
- const jobs=visibleVacancies(groupVacancies(await rows(u.userId,"job")),searchPlan(enabledSearchKeywords(searchKeywords)));
- return json({schedule:{...defaultSchedule,...await get(u.userId,"search-schedule")},searchKeywords,searchRun:await get(u.userId,"search-run"),scheduler:await get(u.userId,"scheduler-service"),profile:await get(u.userId,"profile")||{},jobs,sources:await rows(u.userId,"source"),applications:(await E.DB.prepare("SELECT * FROM applications WHERE owner=? ORDER BY created_at DESC").bind(u.userId).all()).results});}catch{return json({error:"Не удалось загрузить данные. Попробуйте обновить страницу."},503);}}
+export async function GET(u:{userId:string}){if(!u)return json({error:"Войдите в личный кабинет."},401);try{await ensureSources(u.userId);
+ const saved=await savedSearchKeywords(u.userId);
+ const searchKeywords=groupedKeywords(saved);
+ const jobs=visibleVacancies(groupVacancies(await rows(u.userId,"job")),searchPlan(searchKeywords));
+ return json({schedule:{...defaultSchedule,...await get(u.userId,"search-schedule")},searchKeywords,hasSavedKeywords:saved!==undefined,searchRun:await get(u.userId,"search-run"),scheduler:await get(u.userId,"scheduler-service"),profile:await get(u.userId,"profile")||{},jobs,sources:await rows(u.userId,"source"),applications:(await E.DB.prepare("SELECT * FROM applications WHERE owner=? ORDER BY created_at DESC").bind(u.userId).all()).results});}catch{return json({error:"Не удалось загрузить данные. Попробуйте обновить страницу."},503);}}
 export async function POST(request:Request,u:{userId:string}){
  if(!u)return json({error:"Войдите в личный кабинет."},401);
  if(request.headers.get("origin")!==new URL(request.url).origin)return json({error:"Недопустимый источник запроса."},403);
@@ -71,10 +74,10 @@ export async function POST(request:Request,u:{userId:string}){
   }
   const b=await request.json() as any;
   if(b.action==="resumeKeywords"){
-   return json(await resumeSearchKeywords(u.userId,await get(u.userId,"profile")));
+   return json(await resumeKeywordDraft(u.userId,await get(u.userId,"profile")));
   }
   if(b.action==="searchKeywords"){
-   const items=validateSearchKeywords(b.items);
+   const items=groupedKeywords(validateSearchKeywords(b.items));
    await put(u.userId,"settings","search-keywords",{items});
    return json({ok:true,message:"Ключевые слова сохранены."});
   }
@@ -89,7 +92,7 @@ export async function POST(request:Request,u:{userId:string}){
    const [ranking,primary,settings]=await Promise.all([
     resumeMatch(owner,profile),resumeSearchKeywords(owner,profile),savedSearchKeywords(owner)
    ]);
-   const plan=searchPlan(enabledSearchKeywords(settings));
+   const plan=searchPlan(settings);
    const feed=visitFeed(owner,Date.now(),plan);
    const scores=ranking.state==="ready"||plan.optional.length
     ? feed.jobs.map(job=>[job.id,matchJob(job,ranking.skills,primary.keywords,plan.optional)])
@@ -136,9 +139,10 @@ export async function POST(request:Request,u:{userId:string}){
    return json({ok:true,message:"Сайт добавлен в автопоиск."});
   }
   if(b.action==="deleteSource"){await E.DB.prepare("DELETE FROM records WHERE id=? AND owner=? AND kind='source'").bind(u.userId+":"+b.id,u.userId).run();return json({ok:true});}
-  if(b.action==="import"){const keywords=enabledSearchKeywords(await savedSearchKeywords(u.userId));
-   const plan=searchPlan(keywords);
-   const j=await parseJob(String(b.url),String(b.company||""),undefined,keywords?.length?plan.required:undefined);
+  if(b.action==="import"){
+   const settings=await savedSearchKeywords(u.userId);
+   const plan=searchPlan(settings);
+   const j=await parseJob(String(b.url),String(b.company||""),undefined,settings&&plan.required.length?plan.required:undefined);
    if(plan.required.length&&!matchesPlan(j,plan))throw Error("Вакансия не подходит под выбранные технологии.");
    await saveJobs(u.userId,[j]);return json({ok:true,message:"Вакансия добавлена. Отклик доступен на странице источника."});}
   if(b.action==="scan"){const source=await get(u.userId,String(b.id));if(!source?.url)throw Error("Источник не найден.");const result=await scanSource(u.userId,source);return json({ok:true,result,message:`${result.name}: найдено ${result.count}, новых ${result.added}. ${result.error}`});}
@@ -148,9 +152,10 @@ export async function POST(request:Request,u:{userId:string}){
   if(b.action==="searchSchedule"){const validated=validateSchedule(b);const previous=await get(u.userId,"search-schedule")||{};await put(u.userId,"settings","search-schedule",{...previous,...validated,revision:crypto.randomUUID(),lastSlot:undefined});return json({ok:true,message:validated.enabled?"Расписание поиска сохранено.":"Автоматический поиск выключен."});}
   if(b.action==="toggleSource"){const source=await get(u.userId,String(b.id));if(!source?.url)throw Error("Источник не найден.");await put(u.userId,"source",source.id,{...source,enabled:b.enabled===true});return json({ok:true});}
   if(b.action==="search"){
-   const keywords=enabledSearchKeywords(await savedSearchKeywords(u.userId));
-   if(keywords?.length===0)return json({ok:true,message:"Поиск пропущен. Включи хотя бы одно ключевое слово в настройках."});
-   const plan=searchPlan(keywords);
+   const settings=await savedSearchKeywords(u.userId);
+   const plan=searchPlan(settings);
+   const keywords=settings?plan.required:undefined;
+   if(!plan.required.length)return json({ok:true,message:"Поиск пропущен. Включи хотя бы одно слово в основном стеке."});
    const expression=keywords?plan.required.map(word=>'"'+word+'"').join(" OR "):"C# OR .NET";
    const q=new URLSearchParams({text:expression,area:"113",per_page:"30",order_by:"publication_time",search_field:"name"});
    if(["noExperience","between1And3","between3And6","moreThan6"].includes(b.experience))q.set("experience",b.experience);

@@ -39,7 +39,7 @@ export async function russianVacancy(v: Vacancy,keywords?:readonly string[]): Pr
     id: await hash(url.href), title, company, url: url.href,
     description: description.slice(0, 14000), location: v.region?.name || "Россия",
     salary: v.salary && /[1-9]/.test(v.salary) ? [v.salary, v.currency?.replace(/[«»]/g, "")].filter(Boolean).join(" ") : "Зарплата не указана",
-    tags: tags(technology,keywords), email: candidates.length === 1 ? candidates[0] : "",
+    tags: tags(technology,keywords,v.skills), email: candidates.length === 1 ? candidates[0] : "",
     emailCandidates: candidates, source: "Работа России", status: "new", foundAt: new Date().toISOString(),
     remote: /удал[её]н|дистанционн/i.test(v.schedule || "")
   };

@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {extractSkills,matchJob,compareJobs,matchesPlan,searchPlan,visibleVacancies} from "../lib/job-match.mjs";
+import {extractSkills,groupedKeywords,matchJob,compareJobs,matchesPlan,searchPlan,visibleVacancies} from "../lib/job-match.mjs";
+import {validateSearchKeywords} from "../lib/search-keywords.mjs";
 import {vacancyKeywordSuggestions} from "../lib/vacancy-keywords.mjs";
 
 test("scores count distinct recognized requirements and use views to break ties",()=>{
@@ -61,6 +62,33 @@ test("saved vacancies reappear when keywords change and the archive stays access
   assert.deepEqual(visibleVacancies(jobs,searchPlan(["C#","SQL"])),[jobs[0],jobs[2]]);
   assert.deepEqual(visibleVacancies(jobs,searchPlan(["PHP"])),[jobs[1],jobs[2]]);
   assert.deepEqual(visibleVacancies(jobs,searchPlan([])),jobs);
+});
+
+test("manual groups override the dictionary, including arbitrary primary terms",()=>{
+  const items=[
+    {text:"C#",enabled:true,group:"primary"},
+    {text:" PostgreSQL ",enabled:true,group:"primary"},
+    {text:"Java",enabled:true,group:"secondary"},
+    {text:"Python",enabled:false,group:"primary"}
+  ];
+  const plan=searchPlan(validateSearchKeywords(items));
+  assert.deepEqual(plan.required,["C#","PostgreSQL"]);
+  assert.deepEqual(plan.optional,["Java"]);
+  assert.equal(matchesPlan({title:"Java developer"},plan),false);
+  assert.equal(matchesPlan({title:"Python developer"},plan),false);
+  assert.equal(matchesPlan({title:"Backend developer",tags:["PostgreSQL"]},plan),true);
+  assert.equal(matchesPlan({title:"C# / Java developer"},plan),true);
+  assert.deepEqual(searchPlan([items[2],items[3]]).required,[]);
+  assert.throws(()=>validateSearchKeywords([{...items[0],group:"other"}]),/стек/);
+  assert.throws(()=>validateSearchKeywords([...items,{...items[2],text:"c#"}]),/уже есть/);
+});
+
+test("legacy settings keep the old search until users assign groups",()=>{
+  const old=["C#","SQL","Docker"].map(text=>({text,enabled:true}));
+  assert.deepEqual(groupedKeywords(old).map(item=>item.group),["primary","secondary","secondary"]);
+  old[0].enabled=false;
+  assert.deepEqual(searchPlan(old).required,["SQL","Docker"]);
+  assert.deepEqual(searchPlan(groupedKeywords(old)).required,["SQL","Docker"]);
 });
 
 test("keyword suggestions count each vacancy once and keep searchable spellings",()=>{

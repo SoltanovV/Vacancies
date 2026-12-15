@@ -92,7 +92,7 @@ test("manual and scheduled collection use the owner's enabled keywords; an empty
   const queryTerms=[];
   const fixtures=[
     {id:"96db26fe-eeda-4941-b1ba-aadc4fe77a22",title:"Backend developer",skills:["PostgreSQL"]},
-    {id:"c9b6848b-132e-4ab1-b64f-65ad57064fc3",title:".NET разработчик",skills:[".NET"]},
+    {id:"c9b6848b-132e-4ab1-b64f-65ad57064fc3",title:".NET разработчик",skills:[".NET","Kafka","TeamCity"]},
     {id:"c9b6848b-132e-4ab1-b64f-65ad57064fc4",title:"PHP-разработчик",skills:["SQL",".NET"]},
     {id:"c9b6848b-132e-4ab1-b64f-65ad57064fc5",title:"Java-разработчик",skills:["SQL"]}
   ].map(item=>({...item,company:"Пример",published_at:new Date().toISOString(),is_active:true,location:"Россия"}));
@@ -117,10 +117,21 @@ test("manual and scheduled collection use the owner's enabled keywords; an empty
     assert.equal(scheduled.run.added,1);
     assert.equal(scheduled.run.totalJobs,1);
     assert.equal(scheduled.run.results[0].count,1);
+    const netJob=db.prepare("SELECT data FROM records WHERE kind='job' AND owner=? AND json_extract(data,'$.title')=?").get(owner,".NET разработчик");
+    assert.deepEqual(JSON.parse(netJob.data).tags,[".NET","Kafka","TeamCity"]);
     update.run('{"items":[{"text":".NET","enabled":false}]}',owner+":search-keywords");
     const skipped=await runCollection(owner,"schedule");
     assert.equal(skipped.run.sources,0);
     assert.match(skipped.run.skipReason,/отключены/);
     assert.deepEqual(queryTerms,["PostgreSQL",".NET"]);
+    const items=[{text:"SQL",enabled:true,group:"primary"},{text:".NET",enabled:true,group:"secondary"}];
+    update.run(JSON.stringify({items}),owner+":search-keywords");
+    const custom=await runCollection(owner,"schedule");
+    assert.deepEqual(custom.run.keywords,["SQL"]);
+    assert.equal(custom.run.added,2);
+    items[0].enabled=false;
+    update.run(JSON.stringify({items}),owner+":search-keywords");
+    assert.equal((await runCollection(owner,"manual","boards")).run.sources,0);
+    assert.deepEqual(queryTerms,["PostgreSQL",".NET","SQL"]);
   }finally{globalThis.fetch=originalFetch;}
 });

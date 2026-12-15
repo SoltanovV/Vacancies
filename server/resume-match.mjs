@@ -1,7 +1,7 @@
 import {execFile} from "node:child_process";
 import {db} from "./storage.mjs";
 import {extractSkills} from "../lib/job-match.mjs";
-import {primaryResumeKeywords} from "../lib/resume-keywords.mjs";
+import {primaryResumeKeywords,resumeKeywordItems} from "../lib/resume-keywords.mjs";
 
 const cache = new Map();
 const empty=(state)=>({state,skills:[],keywords:[]});
@@ -38,4 +38,10 @@ export async function resumeSearchKeywords(owner,profile){
   if(!profile?.resumeKey)return {state:"missing",keywords:[]};
   const {state,keywords}=await resumeAnalysis(owner,profile);
   return {state,keywords};
+}
+
+export async function resumeKeywordDraft(owner,profile){
+  if(!profile?.resumeKey)return {state:"missing",items:[]};
+  const {state,keywords,skills}=await resumeAnalysis(owner,profile);
+  return {state,items:resumeKeywordItems(keywords,skills)};
 }

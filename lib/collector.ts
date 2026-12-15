@@ -8,7 +8,7 @@ import { get, put, rows, runtime } from "./store";
 import { isBoard, selectSources } from "./source-selection.mjs";
 import {careerSitemap,linkedJobs,structuredCareerJobs} from "./career-pages";
 import {postingUrl} from "./vacancy-records.mjs";
-import {enabledSearchKeywords,extraSearchTerms} from "./search-keywords.mjs";
+import {extraSearchTerms} from "./search-keywords.mjs";
 import {matchesPlan,searchPlan} from "./job-match.mjs";
 export const baseSources=[
  {name:"Хабр Карьера · .NET",url:"https://career.habr.com/vacancies/skills/net",kind:"board"},
@@ -122,7 +122,7 @@ function sourceError(cause:unknown){
  if(error.name==="AbortError"||error.code==="ECONNRESET"||error.code==="ERR_STREAM_PREMATURE_CLOSE")return "Сайт прервал загрузку страницы. Повторите проверку позже.";
  return error.message;
 }
-export async function savedSearchKeywords(owner:string):Promise<{text:string;enabled:boolean}[]|undefined>{
+export async function savedSearchKeywords(owner:string):Promise<{text:string;enabled:boolean;group?:"primary"|"secondary"}[]|undefined>{
  return (await get(owner,"search-keywords"))?.items;
 }
 
@@ -141,13 +141,13 @@ function habrKeywordIsEnabled(raw:string,keywords?:readonly string[]){
  return !fixed||!["c#",".net","asp.net"].includes(fixed)||keywords.some(word=>word.toLowerCase()===fixed);
 }
 
-type SourceSearchOptions={keywords?:readonly string[];habrTerms?:readonly string[];extraRussia?:boolean};
+type SourceSearchOptions={plan:ReturnType<typeof searchPlan>;keywords?:readonly string[];habrTerms?:readonly string[];extraRussia?:boolean};
 
 export async function scanSource(owner:string,source:any,options?:SourceSearchOptions){
- const configured=options?options.keywords:enabledSearchKeywords(await savedSearchKeywords(owner));
- const plan=searchPlan(configured);
- const keywords=configured?plan.required:undefined;
- if(keywords?.length===0)return {name:source.name,status:"empty",count:0,added:0,error:"Все ключевые слова отключены."};
+ const configured=options?undefined:await savedSearchKeywords(owner);
+ const plan=options?.plan??searchPlan(configured);
+ const keywords=options?options.keywords:configured?plan.required:undefined;
+ if(!plan.required.length)return {name:source.name,status:"empty",count:0,added:0,error:"Включи хотя бы одно слово в основном стеке."};
  const failed=(reason:any)=>reason?.code!=="VACANCY_KEYWORDS_MISMATCH";
  const started=Date.now();let count=0;let added=0;let detailsFailed=0;
  try{
@@ -227,14 +227,14 @@ export async function runCollection(owner:string,trigger="manual",scope:"all"|"c
  if(!lock.meta.changes)return {ok:false,running:true,message:"Поиск уже выполняется. Дождитесь завершения."};
  const results:any[]=[];const run:any={id:runId,trigger,scope,startedAt:now,status:"running",sources:0,added:0,companies:0,results:[]};await put(owner,"search-run","search-run",run);
  try{
-  const configured=enabledSearchKeywords(await savedSearchKeywords(owner));
+  const configured=await savedSearchKeywords(owner);
   const plan=searchPlan(configured);
   const keywords=configured?plan.required:undefined;
   run.keywords=plan.required;
   if(keywords?.length===0){
-   Object.assign(run,{status:"completed",finishedAt:new Date().toISOString(),skipReason:"Все ключевые слова отключены."});
+   Object.assign(run,{status:"completed",finishedAt:new Date().toISOString(),skipReason:plan.optional.length?"Основной стек отключён.":"Все ключевые слова отключены."});
    await put(owner,"search-run","search-run",run);
-   return {ok:true,run,message:"Поиск пропущен. Включи хотя бы одно ключевое слово в настройках."};
+   return {ok:true,run,message:"Поиск пропущен. Включи хотя бы одно слово в основном стеке."};
   }
   const enabledSources=selectSources(await rows(owner,"source"),scope);
   const habr=enabledSources.filter((s:any)=>isGeneralHabr(s.url));
@@ -244,7 +244,7 @@ export async function runCollection(owner:string,trigger="manual",scope:"all"|"c
   const habrTerms=keywords?extraSearchTerms(retained.map((s:any)=>new URL(s.url).searchParams.get("q")).filter(Boolean),keywords):undefined;
   const extraRussia=!sources.some((s:any)=>s.url===russianJobsUrl);
   for(let i=0;i<sources.length;i+=2){
-   const batch=await Promise.all(sources.slice(i,i+2).map((s:any)=>scanSource(owner,s,{keywords,habrTerms:s.id===carrier?.id?habrTerms:undefined,extraRussia})));
+   const batch=await Promise.all(sources.slice(i,i+2).map((s:any)=>scanSource(owner,s,{plan,keywords,habrTerms:s.id===carrier?.id?habrTerms:undefined,extraRussia})));
    results.push(...batch);run.results=results;run.sources=results.length;run.added=results.reduce((n,r)=>n+r.added,0);await put(owner,"search-run","search-run",run);
   }
   const all=groupVacancies(await rows(owner,"job")).filter(job=>job.status!=="hidden"&&job.availability!=="closed"&&matchesPlan(job,plan));
