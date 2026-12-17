@@ -1,3 +1,4 @@
+import {changeApplication,getApplications} from "../../../server/application-board.mjs";
 import {groupVacancies} from "../../../lib/vacancy-records.mjs";
 import {checkOwnerVacancy} from "../../../lib/vacancy-availability";
 import {getViewedJobs, markJobViewed, visitFeed} from "../../../server/feed.mjs";
@@ -61,7 +62,7 @@ export async function GET(u:{userId:string}){if(!u)return json({error:"Войд�
  const saved=await savedSearchKeywords(u.userId);
  const searchKeywords=groupedKeywords(saved);
  const jobs=visibleVacancies(groupVacancies(await rows(u.userId,"job")),searchPlan(searchKeywords));
- return json({schedule:{...defaultSchedule,...await get(u.userId,"search-schedule")},searchKeywords,hasSavedKeywords:saved!==undefined,searchRun:await get(u.userId,"search-run"),scheduler:await get(u.userId,"scheduler-service"),profile:await get(u.userId,"profile")||{},jobs,sources:await rows(u.userId,"source"),applications:(await E.DB.prepare("SELECT * FROM applications WHERE owner=? ORDER BY created_at DESC").bind(u.userId).all()).results});}catch{return json({error:"Не удалось загрузить данные. Попробуйте обновить страницу."},503);}}
+ return json({schedule:{...defaultSchedule,...await get(u.userId,"search-schedule")},searchKeywords,hasSavedKeywords:saved!==undefined,searchRun:await get(u.userId,"search-run"),scheduler:await get(u.userId,"scheduler-service"),profile:await get(u.userId,"profile")||{},jobs,sources:await rows(u.userId,"source"),manualApplications:getApplications(u.userId)});}catch{return json({error:"Не удалось загрузить данные. Попробуйте обновить страницу."},503);}}
 export async function POST(request:Request,u:{userId:string}){
  if(!u)return json({error:"Войдите в личный кабинет."},401);
  if(request.headers.get("origin")!==new URL(request.url).origin)return json({error:"Недопустимый источник запроса."},403);
@@ -83,9 +84,14 @@ export async function POST(request:Request,u:{userId:string}){
   }
   if(b.action==="exportJobs"){
    const owner=u.userId;
-   return json({jobs:await rows(owner,"job"),sources:await rows(owner,"source"),
+   return json({jobs:await rows(owner,"job"),sources:await rows(owner,"source"),manualApplications:getApplications(owner),
     applications:(await E.DB.prepare("SELECT * FROM applications WHERE owner=? ORDER BY created_at DESC").bind(owner).all()).results});
   }
+  if(b.action==="manualApplication"){
+   const result=changeApplication(u.userId,b);
+   return result.error?json({error:result.error},result.status):json({ok:true,entries:result.entries});
+  }
+
   if(b.action==="visitFeed"){
    const owner=u.userId;
    const profile=await get(owner,"profile");

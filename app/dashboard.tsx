@@ -3,7 +3,9 @@ import { compareJobs,searchPlan } from "../lib/job-match.mjs";
 import { isBoard } from "../lib/source-selection.mjs";
 import {getApplicationLink,isBoardJob,postingUrl} from "../lib/vacancy-records.mjs";
 import { useEffect, useRef, useState } from "react";
-import { Search, BriefcaseBusiness, Send, FileText, Settings2, Building2, Plus, SlidersHorizontal, Globe2, Check, X, ExternalLink, RefreshCw, MapPin, Layers, CircleHelp, Download, Bookmark, ChevronRight, Upload, LoaderCircle, ChartNoAxesColumnIncreasing } from "lucide-react";
+import { Search, BriefcaseBusiness, FileText, Settings2, Building2, Plus, SlidersHorizontal, Globe2, Check, X, ExternalLink, RefreshCw, MapPin, Layers, CircleHelp, Download, Bookmark, ChevronRight, Upload, LoaderCircle, ChartNoAxesColumnIncreasing } from "lucide-react";
+import ApplicationBoard, {type ApplicationEntry,type Stage} from "./application-board";
+import {applicationStages,findApplication} from "../lib/application-board.mjs";
 import Companies from "./companies";
 import CareerSourceSearch from "./career-source-search";
 import VacancyStats from "./vacancy-stats";
@@ -15,8 +17,8 @@ import AppearanceControls, {readAppearance,setAppearance} from "./appearance";
 import type {Layout,Palette,Theme} from "./appearance";
 import type { Job } from "../lib/jobs";
 const defaults={name:"",email:""};
-const nav=[{id:"jobs",name:"Вакансии",icon:BriefcaseBusiness},{id:"tracker",name:"История откликов",icon:Bookmark},{id:"resume",name:"Моё резюме",icon:FileText},{id:"companies",name:"Компании",icon:Building2},{id:"stats",name:"Статистика",icon:ChartNoAxesColumnIncreasing},{id:"sources",name:"Источники поиска",icon:Globe2},{id:"schedule",name:"Автопоиск",icon:RefreshCw},{id:"settings",name:"Настройки",icon:Settings2}];
-const titles:Record<string,string>={jobs:"Найдём твою следующую работу",companies:"Компании с вакансиями",schedule:"Новые вакансии — по расписанию",tracker:"Каждый отклик под контролем",resume:"Твой опыт — в одном файле",sources:"Ближе к работодателю",stats:"Статистика вакансий",settings:"Настройки"};
+const nav=[{id:"jobs",name:"Вакансии",icon:BriefcaseBusiness},{id:"tracker",name:"Отклики",icon:Bookmark},{id:"resume",name:"Моё резюме",icon:FileText},{id:"companies",name:"Компании",icon:Building2},{id:"stats",name:"Статистика",icon:ChartNoAxesColumnIncreasing},{id:"sources",name:"Источники поиска",icon:Globe2},{id:"schedule",name:"Автопоиск",icon:RefreshCw},{id:"settings",name:"Настройки",icon:Settings2}];
+const titles:Record<string,string>={jobs:"Найдём твою следующую работу",companies:"Компании с вакансиями",schedule:"Новые вакансии — по расписанию",tracker:"Отклики",resume:"Твой опыт — в одном файле",sources:"Ближе к работодателю",stats:"Статистика вакансий",settings:"Настройки"};
 const vacanciesPerPage=20;
 const wideVacancyView="(min-width: 1080px)";
 
@@ -25,11 +27,11 @@ type FeedRanking={freshIds:string[];firstVisit:boolean;scores:[string,MatchScore
 
 function initialTab(){
  const view=new URLSearchParams(location.search).get("view");
- return view==="stats"||view==="sources"||view==="settings"?view:"jobs";
+ return view==="tracker"||view==="stats"||view==="sources"||view==="settings"?view:"jobs";
 }
 
 export default function Dashboard(){
- const [tab,setTab]=useState<string>(initialTab),[data,setData]=useState<any>({jobs:[],sources:[],applications:[],profile:{}}),[profile,setProfile]=useState<any>(defaults),[busy,setBusy]=useState(""),[error,setError]=useState(""),[notice,setNotice]=useState(""),[loaded,setLoaded]=useState(false),[query,setQuery]=useState(""),[filter,setFilter]=useState("all"),[remote,setRemote]=useState(false),[modal,setModal]=useState(""),[url,setUrl]=useState(""),[company,setCompany]=useState(""),[selected,setSelected]=useState<Job|null>(null);
+ const [tab,setTab]=useState<string>(initialTab),[data,setData]=useState<any>({jobs:[],sources:[],manualApplications:[],profile:{}}),[profile,setProfile]=useState<any>(defaults),[busy,setBusy]=useState(""),[error,setError]=useState(""),[notice,setNotice]=useState(""),[loaded,setLoaded]=useState(false),[query,setQuery]=useState(""),[filter,setFilter]=useState("all"),[remote,setRemote]=useState(false),[modal,setModal]=useState(""),[url,setUrl]=useState(""),[company,setCompany]=useState(""),[selected,setSelected]=useState<Job|null>(null);
  const [appearance,setCurrentAppearance]=useState(readAppearance);
  const [findingSources,setFindingSources]=useState(false);
  const [wideView,setWideView]=useState(()=>matchMedia(wideVacancyView).matches);
@@ -43,7 +45,7 @@ export default function Dashboard(){
  useEffect(()=>{
   setSelected(null);
   const address=new URL(location.href);
-  if(tab==="stats"||tab==="sources"||tab==="settings")address.searchParams.set("view",tab);
+  if(tab==="tracker"||tab==="stats"||tab==="sources"||tab==="settings")address.searchParams.set("view",tab);
   else if(initialTab()!=="jobs")address.searchParams.delete("view");
   if(address.href!==location.href)history.replaceState(null,"",address);
  },[tab]);
@@ -110,6 +112,28 @@ export default function Dashboard(){
  useEffect(()=>{load().catch(e=>{setError(e.message);setLoaded(true);});},[]);
  useEffect(()=>{const on=(e:KeyboardEvent)=>{if(e.key==="Escape"){setModal("");setSelected(null);}};window.addEventListener("keydown",on);return()=>window.removeEventListener("keydown",on);},[]);
  async function action(payload:any,label="Сохраняю",body?:FormData){setBusy(label);setError("");setNotice("");try{const r=await fetch("/api/workspace",{method:"POST",headers:body?{}:{"Content-Type":"application/json"},body:body||JSON.stringify(payload)}),d:any=await r.json();if(!r.ok)throw Error(d.error||"Не удалось выполнить действие");await load();if(tab==="jobs")await refreshFeed();setNotice(d.message||"Сохранено");return true;}catch(e){setError((e as Error).message);return false;}finally{setBusy("");}}
+ const applications:ApplicationEntry[]=data.manualApplications||[];
+ const savingApplication=useRef(false);
+ async function changeApplication(id:string,stage:Stage|null,move=false){
+  if(savingApplication.current||busy)return;
+  savingApplication.current=true;
+  setBusy("Сохраняю статус отклика");setError("");setNotice("");
+  try{
+   const r=await fetch("/api/workspace",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"manualApplication",id,stage,move})});
+   if(r.status===401){location.assign("/login");return;}
+   const d=await r.json();
+   if(!r.ok)throw Error(d.error||"Не удалось сохранить статус отклика.");
+   setData((current:any)=>({...current,manualApplications:d.entries}));
+   setNotice(stage===null?"Отклик убран с доски.":stage==="applied"?"Отклик отмечен.":"Статус отклика сохранён.");
+  }catch(e){setError((e as Error).message);}finally{savingApplication.current=false;setBusy("");}
+ }
+ function applicationMark(job:Job,small=false){
+  const entry=findApplication(applications,job);
+  return entry
+   ? <button type="button" className="secondary small application-status" onClick={()=>setTab("tracker")} title="Открыть доску откликов"><Bookmark size={15}/>{entry.stage==="applied"?"На доске":applicationStages[entry.stage as Stage]}</button>
+   : <button type="button" className={small?"secondary small":"secondary"} disabled={!loaded||Boolean(busy)}
+       onClick={()=>void changeApplication(job.id,"applied")}><Bookmark size={15}/>Отметить отклик</button>;
+ }
  const jobs:Job[]=data.jobs;
  const keywordPlan=searchPlan(data.searchKeywords);
  const activeJobs=jobs.filter(j=>j.availability!=="closed");
@@ -158,6 +182,7 @@ export default function Dashboard(){
      ? <a className="source-link" href={activeJob.url} target="_blank" rel="noopener noreferrer">Исходная публикация <ExternalLink size={15}/></a>
      : <ApplicationLink job={activeJob} onOpen={recordView}/>}
 
+   <div className="application-mark">{applicationMark(activeJob)}</div>
    {!!activeJob.alternateLinks?.length&&<details className="vacancy-links"><summary>Другие публикации ({activeJob.alternateLinks.length})</summary>
      <ul>{activeJob.alternateLinks.map(link=><li key={link.url}><a href={link.url} target="_blank" rel="noreferrer">{link.source} <ExternalLink size={13}/></a></li>)}</ul>
    </details>}
@@ -177,7 +202,7 @@ export default function Dashboard(){
  return <div className="app-shell" data-section={tab}>
   <aside className="sidebar"><a href="/" className="brand" aria-label="Мой отклик — главная"><span className="brand-mark"><Layers size={23}/></span><span>мой отклик<span className="brand-dot">.</span></span></a><div className="workspace-label">ЛИЧНОЕ ПРОСТРАНСТВО</div><nav>{nav.map(n=><button key={n.id} aria-label={n.name} title={n.name} className={tab===n.id?"nav-item active":"nav-item"} onClick={()=>{setTab(n.id);setQuery("");setFilter("all");}}><n.icon size={20}/><span>{n.name}</span></button>)}</nav><div className="sidebar-bottom"><div className="user"><span className="avatar" aria-hidden="true">{profile.name?.trim().charAt(0).toUpperCase()||"Я"}</span><div className="user-name"><strong>{profile.name?.trim()||"Мой профиль"}</strong><small>C# / .NET разработчик</small></div><button type="button" aria-label="Открыть настройки" onClick={()=>setTab("settings")}><Settings2 size={18}/></button></div></div></aside>
    <div className="workspace"><header className="topbar"><div className="breadcrumb">Моё пространство <ChevronRight size={14}/><strong>{nav.find(n=>n.id===tab)?.name}</strong></div><div className="account-links"><a href="/account">Мой аккаунт</a><form method="post" action="/logout"><button type="submit" className="secondary">Выйти</button></form></div></header>
-   <main><div className="page-heading">{tab!=="settings"&&tab!=="stats"&&<div className="eyebrow">РАБОТА, КОТОРАЯ ПОДХОДИТ ТЕБЕ</div>}<h1>{tab==="jobs"?"Вакансии":titles[tab]}</h1>{tab!=="settings"&&<p>{tab==="jobs"?"Россия":tab==="schedule"?"Настрой время поиска. Новые вакансии сохранятся, даже если ты не открываешь сайт.":tab==="companies"?"Работодатели из найденных объявлений по России.":tab==="sources"?"Карьерные страницы компаний и общие ленты вакансий — в одном списке.":tab==="tracker"?"Ранее отправленные из кабинета отклики.":tab==="stats"?"Сводка по найденным вакансиям в твоём кабинете.":"PDF-резюме для подбора вакансий."}</p>}</div>
+   <main><div className="page-heading">{tab!=="settings"&&tab!=="stats"&&<div className="eyebrow">РАБОТА, КОТОРАЯ ПОДХОДИТ ТЕБЕ</div>}<h1>{tab==="jobs"?"Вакансии":titles[tab]}</h1>{tab!=="settings"&&<p>{tab==="jobs"?"Россия":tab==="schedule"?"Настрой время поиска. Новые вакансии сохранятся, даже если ты не открываешь сайт.":tab==="companies"?"Работодатели из найденных объявлений по России.":tab==="sources"?"Карьерные страницы компаний и общие ленты вакансий — в одном списке.":tab==="tracker"?"Отмечай отклики на сайтах работодателей и обновляй их статус вручную.":tab==="stats"?"Сводка по найденным вакансиям в твоём кабинете.":"PDF-резюме для подбора вакансий."}</p>}</div>
    {error&&<div role="alert" className="notice error"><CircleHelp size={19}/><span>{error}</span><button aria-label="Закрыть сообщение" onClick={()=>setError("")}><X size={17}/></button></div>}{notice&&<div role="status" className="notice success"><Check size={19}/><span>{notice}</span><button aria-label="Закрыть сообщение" onClick={()=>setNotice("")}><X size={17}/></button></div>}
    {busy&&<div className="working" role="status"><LoaderCircle size={16} className="spin"/>{busy}…</div>}
    {tab==="jobs"&&<>
@@ -212,7 +237,7 @@ export default function Dashboard(){
       </div>
      </div>
      <div className="vacancy-results"><div className="vacancy-list-column">
-     {!loaded?<div className="empty"><LoaderCircle size={30} className="spin"/><h3>Загружаем твой кабинет</h3></div>:shown.length===0?<div className="empty"><div className="empty-art"><div className="art-paper"><span/><span/><span/><span/></div><span className="art-search"><Search size={32}/></span><span className="art-chip">C#</span></div><h3>{filter==="archive"&&!query&&!remote&&viewFilter==="all"?"Архив пока пуст":query||filter!=="all"||remote||(tab==="jobs"&&viewFilter!=="all")?"Под этот фильтр ничего не найдено":"Твоя следующая команда — где-то рядом"}</h3><p>{filter==="archive"&&!query&&!remote&&viewFilter==="all"?"Здесь появятся вакансии с закрытым набором.":query||filter!=="all"||remote||(tab==="jobs"&&viewFilter!=="all")?"Измени условия или сбрось фильтры.":"Выбери, где искать вакансии: на сайтах работодателей или у агрегаторов."}</p>{tab==="jobs"&&filter!=="archive"&&<button className="primary" disabled={disabled} onClick={()=>action({action:"searchCompanies"},"Проверяю сайты компаний")}><Search size={17}/>Найти вакансии</button>}{(query||filter!=="all"||remote||(tab==="jobs"&&viewFilter!=="all"))&&<button className="text-button" onClick={()=>{setQuery("");setFilter("all");setRemote(false);setViewFilter("all");}}>Сбросить фильтры</button>}</div>:<div className={tab==="jobs"?"job-list vacancy-list":"job-list"}>{cardsOnPage.map(j=><article className={tab==="jobs"&&viewed.has(j.id)?"job-card job-card-viewed":"job-card"} data-selected={inlineJob&&selected?.id===j.id ? true : undefined} key={j.id}><div className="job-top"><span className="company-logo">{j.company.slice(0,2).toUpperCase()}</span><div className="job-title"><span>{j.company}{tab==="jobs"&&freshIds.has(j.id)&&<b className="fresh-label">Новая</b>}{tab==="jobs"&&viewed.has(j.id)&&<b className="viewed-label">Просмотрена</b>}</span><button aria-pressed={inlineJob?selected?.id===j.id:undefined} onClick={()=>openJob(j)}>{j.title}</button></div><div className="job-indicators">{j.availability==="closed"&&<span className="badge">Набор закрыт</span>}{tab==="jobs"&&j.availability!=="closed"&&scores.get(j.id)?.percent!=null&&<span className="badge match-score">{scores.get(j.id)?.percent}% совпадение</span>}</div></div><div className="job-meta"><span><MapPin size={14}/>{j.location}</span>{j.remote&&<span>Удалённо</span>}<strong>{j.salary}</strong></div><div className="tags">{j.tags.slice(0,5).map(t=><span key={t}>{t}</span>)}</div><div className="job-bottom"><span>{j.source} · {new Date(j.foundAt).toLocaleDateString("ru-RU")}{j.availability==="unverified"&&<VacancyStatus job={j}/>}</span><ApplicationLink job={j} onOpen={recordView} small/></div></article>)}</div>}
+     {!loaded?<div className="empty"><LoaderCircle size={30} className="spin"/><h3>Загружаем твой кабинет</h3></div>:shown.length===0?<div className="empty"><div className="empty-art"><div className="art-paper"><span/><span/><span/><span/></div><span className="art-search"><Search size={32}/></span><span className="art-chip">C#</span></div><h3>{filter==="archive"&&!query&&!remote&&viewFilter==="all"?"Архив пока пуст":query||filter!=="all"||remote||(tab==="jobs"&&viewFilter!=="all")?"Под этот фильтр ничего не найдено":"Твоя следующая команда — где-то рядом"}</h3><p>{filter==="archive"&&!query&&!remote&&viewFilter==="all"?"Здесь появятся вакансии с закрытым набором.":query||filter!=="all"||remote||(tab==="jobs"&&viewFilter!=="all")?"Измени условия или сбрось фильтры.":"Выбери, где искать вакансии: на сайтах работодателей или у агрегаторов."}</p>{tab==="jobs"&&filter!=="archive"&&<button className="primary" disabled={disabled} onClick={()=>action({action:"searchCompanies"},"Проверяю сайты компаний")}><Search size={17}/>Найти вакансии</button>}{(query||filter!=="all"||remote||(tab==="jobs"&&viewFilter!=="all"))&&<button className="text-button" onClick={()=>{setQuery("");setFilter("all");setRemote(false);setViewFilter("all");}}>Сбросить фильтры</button>}</div>:<div className={tab==="jobs"?"job-list vacancy-list":"job-list"}>{cardsOnPage.map(j=><article className={tab==="jobs"&&viewed.has(j.id)?"job-card job-card-viewed":"job-card"} data-applied={Boolean(findApplication(applications,j))||undefined} data-selected={inlineJob&&selected?.id===j.id ? true : undefined} key={j.id}><div className="job-top"><span className="company-logo">{j.company.slice(0,2).toUpperCase()}</span><div className="job-title"><span>{j.company}{Boolean(findApplication(applications,j))&&<b className="application-confirmation" title="Отклик отмечен вручную"><Check size={13} aria-hidden="true"/>Уже откликнулся</b>}{tab==="jobs"&&freshIds.has(j.id)&&<b className="fresh-label">Новая</b>}{tab==="jobs"&&viewed.has(j.id)&&<b className="viewed-label">Просмотрена</b>}</span><button aria-pressed={inlineJob?selected?.id===j.id:undefined} onClick={()=>openJob(j)}>{j.title}</button></div><div className="job-indicators">{j.availability==="closed"&&<span className="badge">Набор закрыт</span>}{tab==="jobs"&&j.availability!=="closed"&&scores.get(j.id)?.percent!=null&&<span className="badge match-score">{scores.get(j.id)?.percent}% совпадение</span>}</div></div><div className="job-meta"><span><MapPin size={14}/>{j.location}</span>{j.remote&&<span>Удалённо</span>}<strong>{j.salary}</strong></div><div className="tags">{j.tags.slice(0,5).map(t=><span key={t}>{t}</span>)}</div><div className="job-bottom"><span>{j.source} · {new Date(j.foundAt).toLocaleDateString("ru-RU")}{j.availability==="unverified"&&<VacancyStatus job={j}/>}</span><div className="application-mark"><ApplicationLink job={j} onOpen={recordView} small/>{applicationMark(j,true)}</div></div></article>)}</div>}
      {tab==="jobs"&&loaded&&pageCount>1&&<VacancyPagination page={page} pageCount={pageCount} first={pageStart+1} last={pageStart+cardsOnPage.length} total={shown.length} onChange={goToVacancyPage}/>}
      </div>
      </div>
@@ -223,7 +248,8 @@ export default function Dashboard(){
    {tab==="companies"&&<Companies jobs={activeJobs} onOpen={openJob}/>}
    {tab==="stats"&&(loaded?<VacancyStats jobs={jobs} timeZone={data.schedule?.timezone}/>:<p className="muted" role="status">Загружаем статистику…</p>)}
    {tab==="schedule"&&<SearchSchedule config={data.schedule} scheduler={data.scheduler} run={data.searchRun} busy={disabled} onSave={action} onSearch={()=>action({action:"searchAll"},"Проверяю все источники")}/>}
-   {tab==="tracker"&&<section className="panel"><div className="section-title"><h2>История отправки <span>{data.applications.length}</span></h2><button className="secondary" onClick={download}><Download size={16}/>Экспорт данных</button></div>{data.applications.length===0?<div className="empty compact"><Send size={42}/><h3>История отправки пуста</h3><p>Здесь собраны письма, которые раньше отправлялись из кабинета.</p><button className="primary" onClick={()=>setTab("jobs")}>Перейти к вакансиям</button></div>:<div className="table-wrap"><table><thead><tr><th>Компания / вакансия</th><th>Получатель</th><th>Дата</th><th>Результат</th></tr></thead><tbody>{data.applications.map((a:any)=>{const d=JSON.parse(a.data);return <tr key={a.id}><td><strong>{d.company}</strong><small>{d.title}</small></td><td>{a.recipient}</td><td>{new Date(a.created_at).toLocaleString("ru-RU")}</td><td><span className={a.status==="sent"?"badge green":"badge"}>{({sent:"Принято Gmail",sending:"Отправка начата",unknown:"Нужна проверка Gmail",error:"Ошибка отправки"} as any)[a.status]||a.status}</span></td></tr>;})}</tbody></table></div>}</section>}
+   {tab==="tracker"&&<ApplicationBoard entries={applications} loaded={loaded} disabled={disabled}
+     onMove={(id,stage)=>void changeApplication(id,stage,true)} onJobs={()=>setTab("jobs")} onExport={download}/>}
    {tab==="settings"&&<div className="form-grid settings-grid">
     <SearchKeywordSettings hasSaved={data.hasSavedKeywords} settings={data.searchKeywords} sources={data.sources} jobs={jobs} hasResume={Boolean(profile.resumeName)} lastRun={data.searchRun} autoSearch={data.schedule?.enabled!==false} disabled={disabled||!loaded}
      onSave={items=>action({action:"searchKeywords",items})} onSources={()=>setTab("sources")} onSchedule={()=>setTab("schedule")}/>
