@@ -158,10 +158,6 @@ a[href]:focus-visible, button:focus-visible, select:focus-visible { outline-offs
 .vacancy-content .section-title h2 { margin-right: auto; }
 .vacancy-content .section-title .schedule-shortcut { width: auto; margin: 0; padding: 7px 10px; }
 .vacancy-list-column { min-width: 0; }
-.vacancy-split {
-  display: grid; align-items: start; gap: 14px;
-  grid-template-columns: minmax(0, 1.15fr) minmax(0, .85fr);
-}
 .vacancy-list .job-title button { overflow-wrap: anywhere; }
 .vacancy-list .job-top { flex-wrap: nowrap; }
 :root[data-layout="list"] .vacancy-list {
@@ -179,15 +175,16 @@ a[href]:focus-visible, button:focus-visible, select:focus-visible { outline-offs
 :root[data-layout="list"] .vacancy-list .job-title>button { font-size: 15px; }
 :root[data-layout="list"] .vacancy-list .job-meta { margin: 6px 0; }
 
-.vacancy-preview { position: sticky; top: 16px; max-height: calc(100dvh - 32px); overflow: auto; padding: 20px; }
-.vacancy-preview > .eyebrow { display: block; padding-right: 32px; }
-.vacancy-preview > h2 { padding-right: 20px; overflow-wrap: anywhere; }
-.vacancy-preview .close-modal { top: 12px; right: 12px; }
-.vacancy-preview .job-description { max-height: 250px; overflow: auto; }
-.vacancy-preview .source-link { overflow-wrap: anywhere; }
-.preview-empty { display: grid; justify-items: start; gap: 7px; color: var(--muted); }
-.preview-empty h3, .preview-empty p { margin: 0; }
-.preview-empty svg { color: var(--accent); }
+.modal-backdrop.vacancy-drawer-backdrop {
+  justify-content: flex-end; align-items: stretch; padding: 0;
+  background: rgba(15, 23, 42, .24); backdrop-filter: none;
+}
+.modal.vacancy-drawer {
+  width: min(580px, 100%); max-height: 100dvh;
+  border-radius: 16px 0 0 16px; overscroll-behavior: contain;
+}
+.vacancy-drawer > h2, .vacancy-drawer .source-link { overflow-wrap: anywhere; }
+.vacancy-drawer .job-description { max-height: none; }
 
 :root[data-layout="cards"] .vacancy-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 :root[data-layout="cards"] .vacancy-list .job-card { display: flex; flex-direction: column; border-radius: 15px; }
@@ -283,4 +280,4 @@ a[href]:focus-visible, button:focus-visible, select:focus-visible { outline-offs
 
 .job-bottom { gap: 8px; flex-wrap: wrap; }
 .application-link { max-width: 100%; }
-.vacancy-preview .application-link, .modal .application-link { margin: 3px 0 7px; }
+.modal .application-link { margin: 3px 0 7px; }
